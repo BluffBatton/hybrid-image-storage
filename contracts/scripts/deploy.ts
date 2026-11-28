@@ -191,6 +191,7 @@ async function main() {
           rpcUrl: process.env.ETHEREUM_RPC_URL ?? "http://127.0.0.1:8545",
         }),
     compiler: {
+      buildProfile: "default",
       solidity: "0.8.38",
       evmVersion: "cancun",
       optimizer: { enabled: true, runs: 200 },

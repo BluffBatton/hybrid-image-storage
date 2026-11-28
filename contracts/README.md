@@ -124,10 +124,10 @@ slither . --compile-force-framework foundry --filter-paths "node_modules|contrac
 - `SEPOLIA_PRIVATE_KEY` — приватний ключ тестового гаманця `deployer`/`admin` (стандартні ключі Hardhat автоматично блокуються);
 - `ORACLE_PRIVATE_KEY` та `BUYER_PRIVATE_KEY` — окремі тестові гаманці оракула й покупця (або публічні адреси `SEPOLIA_ORACLE_ADDRESS` / `SEPOLIA_BUYER_ADDRESS` для самого етапу деплою).
 
-Скрипт `npm run verify:sepolia` (`scripts/verify-sepolia.ts`) зчитує адреси та `constructorArgs` із `contracts/deployments/sepolia.json` і виконує точні команди `@nomicfoundation/hardhat-verify` (підтримується `VERIFY_DRY_RUN=true` для попереднього перегляду команд). За потреби кожен контракт можна верифікувати вручну:
+Скрипт `npm run verify:sepolia` (`scripts/verify-sepolia.ts`) зчитує адреси та `constructorArgs` із `contracts/deployments/sepolia.json` і напряму запускає CLI Hardhat через `node` із явним `--build-profile default` (без виклику `npx.cmd` та без `shell: true`, що усуває помилку `EINVAL` у Node 24 під Windows; підтримується `VERIFY_DRY_RUN=true`). За потреби кожен контракт можна верифікувати вручну:
 
 ```powershell
-npx hardhat verify --network sepolia --contract contracts/ImageRegistry.sol:ImageRegistry <IMAGE_REGISTRY_ADDRESS> <ADMIN_ADDRESS> <PAUSER_ADDRESS>
-npx hardhat verify --network sepolia --contract contracts/AccessPayment.sol:AccessPayment <ACCESS_PAYMENT_ADDRESS> <IMAGE_REGISTRY_ADDRESS> <ADMIN_ADDRESS> <PAUSER_ADDRESS>
-npx hardhat verify --network sepolia --contract contracts/CacheAuditRegistry.sol:CacheAuditRegistry <CACHE_AUDIT_ADDRESS> <ADMIN_ADDRESS> <PAUSER_ADDRESS> <ORACLE_ADDRESS>
+npx hardhat verify etherscan --network sepolia --build-profile default --contract contracts/ImageRegistry.sol:ImageRegistry <IMAGE_REGISTRY_ADDRESS> <ADMIN_ADDRESS> <PAUSER_ADDRESS>
+npx hardhat verify etherscan --network sepolia --build-profile default --contract contracts/AccessPayment.sol:AccessPayment <ACCESS_PAYMENT_ADDRESS> <IMAGE_REGISTRY_ADDRESS> <ADMIN_ADDRESS> <PAUSER_ADDRESS>
+npx hardhat verify etherscan --network sepolia --build-profile default --contract contracts/CacheAuditRegistry.sol:CacheAuditRegistry <CACHE_AUDIT_ADDRESS> <ADMIN_ADDRESS> <PAUSER_ADDRESS> <ORACLE_ADDRESS>
 ```
