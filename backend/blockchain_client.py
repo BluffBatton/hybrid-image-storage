@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -383,7 +384,35 @@ def _send_and_confirm(
 
     if int(receipt["status"]) != 1:
         raise BlockchainError(f"Transaction reverted with status={receipt['status']}")
+
+    # On public load-balanced testnets (Sepolia), wait for two subsequent blocks so
+    # immediately following read calls and estimate_gas do not hit a lagging RPC replica.
+    if target_chain_id == SEPOLIA_CHAIN_ID:
+        target_block = int(receipt["blockNumber"]) + 2
+        deadline_ts = time.monotonic() + 45.0
+        while time.monotonic() < deadline_ts:
+            try:
+                if int(w3.eth.block_number) >= target_block:
+                    break
+            except Exception:
+                pass
+            time.sleep(2.0)
     return receipt
+
+
+def _call_read(ctx: DeploymentContext, call_fn: Any) -> Any:
+    """Execute a read-only eth_call with short retry on Sepolia for load-balanced RPC lag."""
+    attempts = 4 if ctx.chain_id == SEPOLIA_CHAIN_ID else 1
+    last_exc: Exception | None = None
+    for idx in range(attempts):
+        try:
+            return call_fn.call()
+        except Exception as exc:
+            last_exc = exc
+            if idx + 1 < attempts:
+                time.sleep(2.0)
+    assert last_exc is not None
+    raise last_exc
 
 
 def _send_ctx(
@@ -441,8 +470,8 @@ def register_image_on_chain(
 def get_image_record(ctx: DeploymentContext, image_id: int) -> dict[str, Any]:
     """Read stored metadata from ImageRegistry.getImage(imageId)."""
     try:
-        owner, registered_at, status, original_hash, cid = (
-            ctx.image_registry.functions.getImage(image_id).call()
+        owner, registered_at, status, original_hash, cid = _call_read(
+            ctx, ctx.image_registry.functions.getImage(image_id)
         )
     except Exception as exc:
         raise BlockchainError(f"Failed to read image {image_id}: {exc}") from exc
@@ -460,9 +489,10 @@ def check_access(ctx: DeploymentContext, image_id: int, user: str) -> bool:
     """Query AccessPayment.hasAccess(imageId, user); fails closed on RPC error."""
     try:
         return bool(
-            ctx.access_payment.functions.hasAccess(
-                image_id, Web3.to_checksum_address(user)
-            ).call()
+            _call_read(
+                ctx,
+                ctx.access_payment.functions.hasAccess(image_id, Web3.to_checksum_address(user)),
+            )
         )
     except Exception as exc:
         raise BlockchainError(f"Unable to verify access for user {user}: {exc}") from exc
@@ -471,7 +501,7 @@ def check_access(ctx: DeploymentContext, image_id: int, user: str) -> bool:
 def get_sale_terms(ctx: DeploymentContext, image_id: int) -> tuple[int, bool]:
     """Read (priceWei, enabled) from AccessPayment.getSale(imageId)."""
     try:
-        price_wei, enabled = ctx.access_payment.functions.getSale(image_id).call()
+        price_wei, enabled = _call_read(ctx, ctx.access_payment.functions.getSale(image_id))
         return int(price_wei), bool(enabled)
     except Exception as exc:
         raise BlockchainError(f"Failed to read sale terms for image {image_id}: {exc}") from exc
@@ -516,7 +546,9 @@ def get_payment_balance(ctx: DeploymentContext, account: str) -> int:
     """Read withdrawable balance in wei from AccessPayment.balanceOf(account)."""
     try:
         return int(
-            ctx.access_payment.functions.balanceOf(Web3.to_checksum_address(account)).call()
+            _call_read(
+                ctx, ctx.access_payment.functions.balanceOf(Web3.to_checksum_address(account))
+            )
         )
     except Exception as exc:
         raise BlockchainError(f"Failed to read balance for {account}: {exc}") from exc
@@ -564,7 +596,7 @@ def set_contract_paused(
 def image_exists(ctx: DeploymentContext, image_id: int) -> bool:
     """Check whether imageId is registered in ImageRegistry."""
     try:
-        return bool(ctx.image_registry.functions.exists(image_id).call())
+        return bool(_call_read(ctx, ctx.image_registry.functions.exists(image_id)))
     except Exception as exc:
         raise BlockchainError(f"Failed to check existence of image {image_id}: {exc}") from exc
 
@@ -572,7 +604,9 @@ def image_exists(ctx: DeploymentContext, image_id: int) -> bool:
 def get_active_oracle(ctx: DeploymentContext) -> str:
     """Return the sole active oracle address from CacheAuditRegistry."""
     try:
-        return Web3.to_checksum_address(ctx.cache_audit_registry.functions.activeOracle().call())
+        return Web3.to_checksum_address(
+            _call_read(ctx, ctx.cache_audit_registry.functions.activeOracle())
+        )
     except Exception as exc:
         raise BlockchainError(f"Failed to read activeOracle: {exc}") from exc
 
@@ -580,11 +614,14 @@ def get_active_oracle(ctx: DeploymentContext) -> str:
 def has_oracle_role(ctx: DeploymentContext, account: str) -> bool:
     """Check whether account holds ORACLE_ROLE in CacheAuditRegistry."""
     try:
-        oracle_role = ctx.cache_audit_registry.functions.ORACLE_ROLE().call()
+        oracle_role = _call_read(ctx, ctx.cache_audit_registry.functions.ORACLE_ROLE())
         return bool(
-            ctx.cache_audit_registry.functions.hasRole(
-                oracle_role, Web3.to_checksum_address(account)
-            ).call()
+            _call_read(
+                ctx,
+                ctx.cache_audit_registry.functions.hasRole(
+                    oracle_role, Web3.to_checksum_address(account)
+                ),
+            )
         )
     except Exception as exc:
         raise BlockchainError(f"Failed to check ORACLE_ROLE for {account}: {exc}") from exc
@@ -637,7 +674,7 @@ def get_audit_record(ctx: DeploymentContext, audit_id: int) -> dict[str, Any]:
             oracle,
             published_at,
             report_uri,
-        ) = ctx.cache_audit_registry.functions.getAudit(audit_id).call()
+        ) = _call_read(ctx, ctx.cache_audit_registry.functions.getAudit(audit_id))
     except Exception as exc:
         raise BlockchainError(f"Failed to read audit record {audit_id}: {exc}") from exc
     return {

@@ -10,13 +10,13 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
 ## Поточний стан
 
 - **ЛР №1 (завершено):** підготовлено генератор, синтетичний набір даних (`100 000` звернень, `1 000` зображень, `84` доби), ноутбук первинного аналізу `analysis.ipynb`, діаграми в `docs/diagrams/` та базовий прогноз на VALIDATION (`MAE = 0.8305`).
-- **ЛР №2 (блокчейн-частина — реалізовано локально, підготовлено до Sepolia):**
+- **ЛР №2 (блокчейн-частина — реалізовано, розгорнуто й верифіковано в Ethereum Sepolia):**
   - реалізовано, оптимізовано й перевірено три production-контракти (`ImageRegistry`, `AccessPayment`, `CacheAuditRegistry`) і мінімальний інтерфейс `IImageRegistry`;
   - реалізовано позаланцюгове сховище (`backend/`: AES-256-GCM, SHA-256, IPFS Kubo `0.43.1`, локальна холодна копія, клієнт `web3.py` із локальним EIP-1559 підписом транзакцій) та Python Mock Oracle (`oracle/mock_oracle.py`);
   - створено єдині скрипти розгортання (`contracts/scripts/deploy.ts`), верифікації (`contracts/scripts/verify-sepolia.ts`), наповнення даними (`scripts/seed_demo.py`) і повної 17-крокової демонстрації (`scripts/run_demo.py`);
   - пройшли всі тести й перевірки якості: **58 Mocha-тестів**, **32 Python-тести** (`pytest`), **8 Solidity branch-тестів**, **8 fuzz-тестів** та **4 інваріанти** Foundry, **Line Coverage `100.00%`**, **Branch Coverage `100.00%`**, статичний аналіз **Slither `0.11.6`** (`0 High`, `0` підтверджених вразливостей) та газовий benchmark;
-  - підтверджено автоматичний GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6` — усі 5 jobs `success` у гілці `feature/lab2-blockchain`, run [#46173695800](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46173695800)).
-  - **Розгортання та верифікація в Sepolia ще не виконувалися** (очікують налаштування локального `.env` та тестового Sepolia ETH); адреси Sepolia буде додано сюди після реального деплою.
+  - підтверджено автоматичний GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6` — усі 5 jobs `success` у гілці `feature/lab2-blockchain`, run [#46201588169](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46201588169));
+  - **усі три контракти розгорнуто та верифіковано в Ethereum Sepolia (`chainId = 11155111`)**, виконано `seed`, повний 17-кроковий `demo` та аварійний сценарій `pause → replaceOracle → unpause → restoreOracle` (повний протокол у `docs/lab2/sepolia-deployment.md`). Оформлення фінального звіту та обов’язкових скріншотів виконується окремим кроком.
 - **ЛР №3–4 (заплановано, не реалізовано):** FastAPI HTTP API, PostgreSQL, RAM-кеш, навчання Random Forest/LightGBM та браузерний інтерфейс (`frontend/`, `ml/`).
 
 ## Структура
@@ -142,9 +142,9 @@ npm --prefix contracts run test
 .\.venv\Scripts\python.exe -B generate_data.py --check
 ```
 
-## Підготовка та розгортання в Ethereum Sepolia
+## Розгортання та верифікація в Ethereum Sepolia
 
-> **Статус:** скрипти та конфігурацію Sepolia підготовлено, але **реальне розгортання та верифікацію в Sepolia ще не виконано**. Адреси контрактів і посилання на Sepolia Etherscan буде додано до цього розділу після виконання деплою.
+> **Статус:** усі три контракти розгорнуто в Ethereum Sepolia (`chainId = 11155111`), код верифіковано на Sepolia Etherscan (`Solidity v0.8.38+commit.1835d247`, `evmVersion: cancun`, `optimizer: 200`), виконано `seed`, повний 17-кроковий `demo` та аварійний сценарій `pause → replaceOracle → unpause → restoreOracle`. Детальний перелік транзакцій наведено у `docs/lab2/sepolia-deployment.md`, публічний маніфест — у `contracts/deployments/sepolia.json`.
 
 ### 1. Отримання тестового Sepolia ETH (faucet)
 
@@ -187,9 +187,9 @@ npm --prefix contracts run verify:sepolia
 
 | Контракт | Адреса в Sepolia | Статус верифікації |
 |---|---|---|
-| `ImageRegistry` | *Очікує реального розгортання* | *Не верифіковано* |
-| `AccessPayment` | *Очікує реального розгортання* | *Не верифіковано* |
-| `CacheAuditRegistry` | *Очікує реального розгортання* | *Не верифіковано* |
+| `ImageRegistry` | `0x95cD111F76Fe1F61c5ECCb7b6c24770eCc29d6De` | [Верифіковано на Sepolia Etherscan](https://sepolia.etherscan.io/address/0x95cD111F76Fe1F61c5ECCb7b6c24770eCc29d6De#code) |
+| `AccessPayment` | `0xD590989c767d0E0a72EFD822Dd6C05cB3Dd3fcc5` | [Верифіковано на Sepolia Etherscan](https://sepolia.etherscan.io/address/0xD590989c767d0E0a72EFD822Dd6C05cB3Dd3fcc5#code) |
+| `CacheAuditRegistry` | `0x85B26edFEE87AdBBF9b73623D31df04c6dd01E88` | [Верифіковано на Sepolia Etherscan](https://sepolia.etherscan.io/address/0x85B26edFEE87AdBBF9b73623D31df04c6dd01E88#code) |
 
 ## Автоматична перевірка якості (GitHub Actions CI)
 
