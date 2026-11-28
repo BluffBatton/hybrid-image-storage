@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 runtime/
+materials/
 
 # Python
 .venv/
@@ -20,6 +21,9 @@ frontend/dist/
 contracts/artifacts/
 contracts/cache/
 contracts/coverage/
+contracts/gas-stats.json
+contracts/out/
+contracts/foundry-cache/
 
 # Future model artifacts and independent data experiments
 ml/artifacts/

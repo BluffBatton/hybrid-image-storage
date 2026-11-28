@@ -9,10 +9,15 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
 
 ## Поточний стан
 
-Підготовлено генератор, синтетичний набір даних, ноутбук первинного аналізу та вісім графіків.
-Обчислено базовий прогноз «буде як учора» на VALIDATION.
-Реалізація API, трьох контрактів, браузерного інтерфейсу, оракула та прогнозного кешу запланована для ЛР №2–4.
-Наявність каталогів цих компонентів не означає, що вони вже реалізовані.
+- **ЛР №1 (завершено):** підготовлено генератор, синтетичний набір даних (`100 000` звернень, `1 000` зображень, `84` доби), ноутбук первинного аналізу `analysis.ipynb`, діаграми в `docs/diagrams/` та базовий прогноз на VALIDATION (`MAE = 0.8305`).
+- **ЛР №2 (блокчейн-частина — реалізовано локально, підготовлено до Sepolia):**
+  - реалізовано, оптимізовано й перевірено три production-контракти (`ImageRegistry`, `AccessPayment`, `CacheAuditRegistry`) і мінімальний інтерфейс `IImageRegistry`;
+  - реалізовано позаланцюгове сховище (`backend/`: AES-256-GCM, SHA-256, IPFS Kubo `0.43.1`, локальна холодна копія, клієнт `web3.py` із локальним EIP-1559 підписом транзакцій) та Python Mock Oracle (`oracle/mock_oracle.py`);
+  - створено єдині скрипти розгортання (`contracts/scripts/deploy.ts`), верифікації (`contracts/scripts/verify-sepolia.ts`), наповнення даними (`scripts/seed_demo.py`) і повної 17-крокової демонстрації (`scripts/run_demo.py`);
+  - пройшли всі тести й перевірки якості: **58 Mocha-тестів**, **32 Python-тести** (`pytest`), **8 Solidity branch-тестів**, **8 fuzz-тестів** та **4 інваріанти** Foundry, **Line Coverage `100.00%`**, **Branch Coverage `100.00%`**, статичний аналіз **Slither `0.11.6`** (`0 High`, `0` підтверджених вразливостей) та газовий benchmark;
+  - підготовлено GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6`; очікує запуску після `git push`).
+  - **Розгортання та верифікація в Sepolia ще не виконувалися** (очікують налаштування локального `.env` та тестового Sepolia ETH); адреси Sepolia буде додано сюди після реального деплою.
+- **ЛР №3–4 (заплановано, не реалізовано):** FastAPI HTTP API, PostgreSQL, RAM-кеш, навчання Random Forest/LightGBM та браузерний інтерфейс (`frontend/`, `ml/`).
 
 ## Структура
 
@@ -26,11 +31,13 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
 | `analysis.ipynb` | Первинний аналіз даних і базовий прогноз |
 | `requirements-eda.txt` | Залежності для запуску ноутбука |
 | `analysis_output/` | Графіки, висновки та числові результати аналізу |
-| `backend/` | Майбутній API на FastAPI, доступ до сховищ і RAM-кеш |
-| `contracts/` | Майбутні ImageRegistry, AccessPayment, CacheAuditRegistry та перевірки контрактів |
-| `frontend/` | Майбутній браузерний інтерфейс і взаємодія з гаманцем |
-| `ml/` | Майбутнє навчання Random Forest і LightGBM, прогнозування та підготовка плану кешування |
-| `oracle/` | Майбутнє формування звіту та публікація його хешу в контракт |
+| `backend/` | Позаланцюгове сховище (AES-256-GCM, SHA-256, IPFS Kubo, `web3.py` + EIP-1559 підпис) і тести `pytest`; FastAPI/PostgreSQL/RAM-кеш — ЛР №3–4 |
+| `contracts/` | `ImageRegistry`, `AccessPayment`, `CacheAuditRegistry`, тести Hardhat/Foundry, скрипти `deploy`/`verify`/`benchmark-gas` |
+| `scripts/` | Єдині скрипти `seed_demo.py`, `run_demo.py` та CI-перевірки порогів (`scripts/ci/`) |
+| `frontend/` | Майбутній браузерний інтерфейс і взаємодія з гаманцем (ЛР №3–4) |
+| `ml/` | Майбутнє навчання Random Forest і LightGBM, прогнозування та підготовка плану кешування (ЛР №3–4) |
+| `oracle/` | Python Mock Oracle (`mock_oracle.py`) та тести `pytest` для публікації аудитів у `CacheAuditRegistry` |
+| `docs/lab2/` | Специфікація, журнал, звіти тестів, покриття, безпеки Slither, газу та фазингу ЛР №2 |
 | `docs/diagrams/` | Діаграми, експортовані з поточної версії звіту ЛР №1 |
 | `.env.example` | Приклад налаштувань майбутніх сервісів без секретів |
 
@@ -78,12 +85,126 @@ CSV у комплекті збігаються за SHA-256 з файлами, �
 `.\.venv\Scripts\python.exe -m pip freeze > requirements-eda.lock.txt`.
 Файл `requirements-eda.txt` містить діапазони сумісних версій, а не повний зафіксований знімок середовища.
 
-## Конфігурація майбутніх сервісів
+## Запуск системи ЛР №2 (локальна мережа)
 
-Для реалізації ЛР №2–4 скопіюйте `.env.example` у `.env` і заповніть локальні значення.
-Наведені змінні є узгодженим прикладом конфігурації; генератор і ноутбук їх не використовують.
-Адреси контрактів заповнюються після локального розгортання.
-Поточний комплект не містить команд запуску ще не реалізованих API, контрактів або інтерфейсу.
+### 1. Встановлення залежностей
+
+```powershell
+# Контракти (Hardhat 3, Solidity 0.8.38, OpenZeppelin 5.6.1, ethers.js 6.17.0)
+npm --prefix contracts ci
+npm --prefix contracts run compile
+
+# Python-середовище (web3.py 8.0.0, httpx, cryptography, pytest)
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-lab2.txt
+```
+
+### 2. Запуск локальних сервісів (IPFS Kubo та Hardhat Network)
+
+У першому терміналі запустіть локальний демон IPFS Kubo `0.43.1` (`127.0.0.1:5001`, без зовнішніх портів):
+
+```powershell
+$env:IPFS_PATH = (Resolve-Path .\runtime\ipfs).Path
+.\runtime\tools\kubo\ipfs.exe daemon
+```
+
+У другому терміналі запустіть локальний блокчейн-вузол Hardhat (`http://127.0.0.1:8545`, `chainId=31337`):
+
+```powershell
+npm --prefix contracts run node
+```
+
+### 3. Розгортання, наповнення даними та повна 17-крокова демонстрація
+
+У третьому терміналі виконайте послідовно:
+
+```powershell
+# 1) Розгортання всіх трьох контрактів (зберігає публічний маніфест runtime/local-deployment.json)
+npm --prefix contracts run deploy:local
+
+# 2) Наповнення демо-даними (2 синтетичні PNG → AES-256-GCM → IPFS + cold → ImageRegistry + setSale)
+.\.venv\Scripts\python.exe scripts/seed_demo.py --network localhost
+
+# 3) Повний 17-кроковий головний сценарій (+ опційний --include-incident-demo для pause/replaceOracle/unpause)
+.\.venv\Scripts\python.exe scripts/run_demo.py --network localhost --include-incident-demo
+```
+
+### 4. Запуск усіх автоматизованих тестів
+
+```powershell
+# Смартконтракти (58 тестів Hardhat/Mocha)
+npm --prefix contracts run test
+
+# Python-тести (32 тести: модульні, локальний EIP-1559 підпис та живі інтеграційні тести)
+.\.venv\Scripts\python.exe -m pytest backend/tests oracle/tests -v
+
+# Перевірка цілісності датасету ЛР №1
+.\.venv\Scripts\python.exe -B generate_data.py --check
+```
+
+## Підготовка та розгортання в Ethereum Sepolia
+
+> **Статус:** скрипти та конфігурацію Sepolia підготовлено, але **реальне розгортання та верифікацію в Sepolia ще не виконано**. Адреси контрактів і посилання на Sepolia Etherscan буде додано до цього розділу після виконання деплою.
+
+### 1. Отримання тестового Sepolia ETH (faucet)
+
+Використовуйте **лише окремі тестові гаманці без реальних коштів** (ніколи не використовуйте стандартні приватні ключі Hardhat або основний гаманець):
+
+- Google Cloud Web3 Faucet: https://cloud.google.com/application/web3/faucet/ethereum/sepolia
+- Alchemy Sepolia Faucet: https://www.alchemy.com/faucets/ethereum-sepolia
+- Ethereum Sepolia PoW Faucet: https://sepolia-faucet.pk910.de/
+
+Поповніть тестовим Sepolia ETH гаманці `deployer/owner`, `buyer` (потрібен для `buyAccess` + комісії газу) та `oracle` (потрібен для `publishAudit`).
+
+### 2. Налаштування локального `.env`
+
+Скопіюйте `.env.example` у локальний `.env` (файл у `.gitignore`, **ніколи не комітьте `.env`**) і заповніть:
+
+- `SEPOLIA_RPC_URL` — HTTPS JSON-RPC URL тестової мережі Sepolia (Alchemy / Infura / QuickNode тощо);
+- `ETHERSCAN_API_KEY` — API-ключ Etherscan для верифікації вихідного коду;
+- `SEPOLIA_PRIVATE_KEY` — приватний ключ тестового гаманця `deployer`/`admin` (і за замовчуванням `pauser`/`owner`, якщо окремі ключі не задані);
+- `ORACLE_PRIVATE_KEY` — приватний ключ окремого тестового гаманця оракула;
+- `BUYER_PRIVATE_KEY` — приватний ключ окремого тестового гаманця покупця (має відрізнятися від `owner`).
+
+### 3. Розгортання, верифікація та демонстрація в Sepolia
+
+```powershell
+# 1) Розгортання в Sepolia (створює публічний маніфест contracts/deployments/sepolia.json без секретів;
+#    повторний запуск відхиляється без CONFIRM_OVERWRITE=true)
+npm --prefix contracts run deploy:sepolia
+
+# 2) Верифікація всіх трьох контрактів на Sepolia Etherscan
+npm --prefix contracts run verify:sepolia
+
+# 3) Наповнення демо-даними (потрібен локальний IPFS Kubo)
+.\.venv\Scripts\python.exe scripts/seed_demo.py --network sepolia
+
+# 4) Проходження головного 17-крокового сценарію в Sepolia
+.\.venv\Scripts\python.exe scripts/run_demo.py --network sepolia
+```
+
+### Контракти в мережі Ethereum Sepolia (`chainId = 11155111`)
+
+| Контракт | Адреса в Sepolia | Статус верифікації |
+|---|---|---|
+| `ImageRegistry` | *Очікує реального розгортання* | *Не верифіковано* |
+| `AccessPayment` | *Очікує реального розгортання* | *Не верифіковано* |
+| `CacheAuditRegistry` | *Очікує реального розгортання* | *Не верифіковано* |
+
+## Автоматична перевірка якості (GitHub Actions CI)
+
+Конфігурацію CI визначено у `.github/workflows/ci.yml` (додаткове завдання `OPT-6` ЛР №2; без фіктивного статусного бейджа до реального запуску в GitHub Actions).
+
+- **Події запуску:** `push` у всі гілки, `pull_request` та ручний запуск `workflow_dispatch` (без фільтрів шляхів, із мінімальними правами `contents: read` і без секретів).
+- **Перевірки (5 окремих jobs на `ubuntu-24.04`):**
+  1. `dataset` — перевірка цілісності датасету ЛР №1 (`python -B generate_data.py --check`);
+  2. `contracts-hardhat` — `npm ci`, `tsc --noEmit`, `compile`, 58 Mocha-тестів, Hardhat coverage та поріг Line Coverage ≥ 85% (`scripts/ci/check_lcov.py`);
+  3. `contracts-foundry` — Foundry `v1.10.1` (із перевіркою SHA-256), unit/branch-тести, 8 fuzz-тестів (`1 000` runs), 4 інваріанти `INV-01..INV-04` (`256 × 64`, `fail_on_revert = true`), `forge coverage` та пороги Line ≥ 85% і Branch ≥ 85%;
+  4. `security-slither` — ізольований Slither `0.11.6` (`requirements-security.txt`) і перевірка відсутності `High`/нових нерозібраних зауважень (`scripts/ci/check_slither.py`);
+  5. `python-integration` — живі локальні вузли Hardhat Network і IPFS Kubo `0.43.1` (із перевіркою SHA-512), `deploy:local` та всі 32 Python-тести (`python -m pytest backend/tests oracle/tests -v`).
+- **Критерії успішності:** усі 5 jobs завершуються з кодом `0`, Line і Branch Coverage production-контрактів ≥ 85%, у Slither 0 `High` і 0 нових нерозібраних зауважень, жоден тест не пропущено.
+- **Перегляд результатів і артефактів:** у вкладці **Actions → Lab 2 Blockchain CI** в інтерфейсі GitHub доступні журнали кожного job та артефакти (термін зберігання 14 днів): `hardhat-coverage-lcov`, `foundry-coverage-and-fuzz`, `slither-security-reports`, `python-test-results` (і знеособлені логи при помилці).
+- **Локальне відтворення:** детальні команди наведено у `contracts/README.md`, `backend/README.md` та `oracle/README.md`.
 
 ## Умови поширення даних
 

@@ -1,0 +1,361 @@
+name: Lab 2 Blockchain CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+  PYTHON_VERSION: "3.14.5"
+  FOUNDRY_VERSION: "v1.10.1"
+  FOUNDRY_LINUX_SHA256: "577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc"
+  KUBO_VERSION: "v0.43.1"
+  KUBO_LINUX_SHA512: "ff53b2428794fc8cca39505d28c15b4cceaef4b90a09284f291f611fcdc8c06399690575fc89cbd4d85ef71f3652581296c6f2e710386f887c8edf36b6e89d71"
+
+jobs:
+  dataset:
+    name: Dataset Integrity Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Verify Lab 1 synthetic dataset checksums
+        run: python -B generate_data.py --check
+
+  contracts-hardhat:
+    name: Contracts (Hardhat 3, TypeScript, Mocha, Line Coverage)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+
+      - name: Set up Python (for LCOV threshold check)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install contract dependencies
+        working-directory: contracts
+        run: npm ci
+
+      - name: TypeScript typecheck
+        working-directory: contracts
+        run: npx tsc --noEmit
+
+      - name: Compile Solidity contracts
+        working-directory: contracts
+        run: npm run compile
+
+      - name: Run Mocha unit and integration tests (58 tests)
+        working-directory: contracts
+        run: npm run test
+
+      - name: Measure Hardhat coverage
+        working-directory: contracts
+        run: npm run coverage
+
+      - name: Enforce Line Coverage >= 85% on production contracts
+        run: python scripts/ci/check_lcov.py contracts/coverage/lcov.info --min-line 85
+
+      - name: Upload Hardhat LCOV artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hardhat-coverage-lcov
+          path: contracts/coverage/lcov.info
+          retention-days: 14
+          if-no-files-found: warn
+
+  contracts-foundry:
+    name: Contracts (Foundry Fuzz, Invariants, Branch Coverage)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js (for OpenZeppelin contracts via npm ci)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+
+      - name: Set up Python (for LCOV threshold check)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install OpenZeppelin contracts
+        working-directory: contracts
+        run: npm ci
+
+      - name: Install and verify Foundry ${{ env.FOUNDRY_VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/foundry"
+          curl -fsSL "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz" \
+            -o "$RUNNER_TEMP/foundry.tar.gz"
+          echo "${FOUNDRY_LINUX_SHA256}  $RUNNER_TEMP/foundry.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/foundry.tar.gz" -C "$RUNNER_TEMP/foundry"
+          echo "$RUNNER_TEMP/foundry" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/foundry/forge" --version
+
+      - name: Run Foundry unit, fuzz (1000 runs), and invariant (256x64) tests
+        working-directory: contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ci-reports"
+          forge test --match-contract BranchCoverageTest -vv | tee "$RUNNER_TEMP/ci-reports/foundry-branch-tests.txt"
+          forge test --match-contract FuzzTest --fuzz-seed 0x20261128 -vv | tee "$RUNNER_TEMP/ci-reports/foundry-fuzz.txt"
+          forge test --match-contract SystemInvariantsTest --fuzz-seed 0x20261128 -vv | tee "$RUNNER_TEMP/ci-reports/foundry-invariants.txt"
+
+      - name: Generate Foundry Branch Coverage LCOV
+        working-directory: contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          forge coverage \
+            --match-contract BranchCoverageTest \
+            --no-match-coverage "(contracts/mocks|foundry-test)/.*" \
+            --report summary \
+            --report lcov \
+            --report-file "$RUNNER_TEMP/ci-reports/forge-lcov.info"
+
+      - name: Enforce Line >= 85% and Branch >= 85% on production contracts
+        run: |
+          python scripts/ci/check_lcov.py "$RUNNER_TEMP/ci-reports/forge-lcov.info" \
+            --min-line 85 \
+            --min-branch 85 \
+            --require-branches
+
+      - name: Upload Foundry coverage, fuzz, and invariant artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: foundry-coverage-and-fuzz
+          path: |
+            ${{ runner.temp }}/ci-reports/forge-lcov.info
+            ${{ runner.temp }}/ci-reports/foundry-branch-tests.txt
+            ${{ runner.temp }}/ci-reports/foundry-fuzz.txt
+            ${{ runner.temp }}/ci-reports/foundry-invariants.txt
+          retention-days: 14
+          if-no-files-found: warn
+
+  security-slither:
+    name: Static Analysis (Slither 0.11.6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js (for OpenZeppelin contracts)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install OpenZeppelin contracts
+        working-directory: contracts
+        run: npm ci
+
+      - name: Install and verify Foundry ${{ env.FOUNDRY_VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/foundry"
+          curl -fsSL "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz" \
+            -o "$RUNNER_TEMP/foundry.tar.gz"
+          echo "${FOUNDRY_LINUX_SHA256}  $RUNNER_TEMP/foundry.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/foundry.tar.gz" -C "$RUNNER_TEMP/foundry"
+          echo "$RUNNER_TEMP/foundry" >> "$GITHUB_PATH"
+
+      - name: Install Slither in isolated virtual environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv-security"
+          "$RUNNER_TEMP/venv-security/bin/pip" install --upgrade pip
+          "$RUNNER_TEMP/venv-security/bin/pip" install -r requirements-security.txt
+          "$RUNNER_TEMP/venv-security/bin/slither" --version
+
+      - name: Run Slither (summary, unfiltered, and production JSON)
+        working-directory: contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          SLITHER="$RUNNER_TEMP/venv-security/bin/slither"
+          mkdir -p "$RUNNER_TEMP/slither-reports"
+          "$SLITHER" . --compile-force-framework foundry --print contract-summary \
+            > "$RUNNER_TEMP/slither-reports/slither-contract-summary.txt" 2>&1
+          # Slither exits with code equal to finding count when findings exist;
+          # actual analyzer success and triaged finding gate are strictly verified next.
+          "$SLITHER" . --compile-force-framework foundry \
+            --json "$RUNNER_TEMP/slither-reports/slither-unfiltered.json" || true
+          "$SLITHER" . --compile-force-framework foundry \
+            --filter-paths "node_modules|contracts/mocks|foundry-test" \
+            --json "$RUNNER_TEMP/slither-reports/slither-production.json" \
+            > "$RUNNER_TEMP/slither-reports/slither-production.txt" 2>&1 || true
+
+      - name: Enforce Slither security gate (fail on errors, High, or new untriaged findings)
+        run: |
+          python scripts/ci/check_slither.py \
+            "$RUNNER_TEMP/slither-reports/slither-production.json" \
+            --summary-file "$RUNNER_TEMP/slither-reports/slither-contract-summary.txt"
+
+      - name: Upload Slither reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slither-security-reports
+          path: |
+            ${{ runner.temp }}/slither-reports/slither-production.json
+            ${{ runner.temp }}/slither-reports/slither-unfiltered.json
+            ${{ runner.temp }}/slither-reports/slither-production.txt
+            ${{ runner.temp }}/slither-reports/slither-contract-summary.txt
+          retention-days: 14
+          if-no-files-found: warn
+
+  python-integration:
+    name: Python Unit & Live Integration (Hardhat Network + IPFS Kubo 0.43.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-lab2.txt
+
+      - name: Install Node.js and Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix contracts ci
+          npm --prefix contracts run compile
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-lab2.txt
+
+      - name: Install and verify IPFS Kubo ${{ env.KUBO_VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/kubo"
+          curl -fsSL "https://github.com/ipfs/kubo/releases/download/${KUBO_VERSION}/kubo_${KUBO_VERSION}_linux-amd64.tar.gz" \
+            -o "$RUNNER_TEMP/kubo.tar.gz"
+          echo "${KUBO_LINUX_SHA512}  $RUNNER_TEMP/kubo.tar.gz" | sha512sum -c -
+          tar -xzf "$RUNNER_TEMP/kubo.tar.gz" -C "$RUNNER_TEMP/kubo"
+          echo "$RUNNER_TEMP/kubo/kubo" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/kubo/kubo/ipfs" --version
+
+      - name: Start isolated local Kubo and Hardhat nodes, deploy, and run all pytest tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ci-python-logs"
+          export IPFS_PATH="$RUNNER_TEMP/ipfs-repo"
+          ipfs init --profile=test
+          ipfs config Addresses.API /ip4/127.0.0.1/tcp/5001
+          ipfs config Addresses.Gateway ""
+          ipfs config --json Addresses.Swarm '["/ip4/127.0.0.1/tcp/4001"]'
+
+          ipfs daemon > "$RUNNER_TEMP/ci-python-logs/kubo.log" 2>&1 &
+          IPFS_PID=$!
+
+          npm --prefix contracts run node > "$RUNNER_TEMP/ci-python-logs/hardhat-node.log" 2>&1 &
+          HH_PID=$!
+
+          cleanup() {
+            kill "$HH_PID" "$IPFS_PID" 2>/dev/null || true
+            wait "$HH_PID" "$IPFS_PID" 2>/dev/null || true
+            # Strip Hardhat test private keys from diagnostic log before any artifact upload
+            if [ -f "$RUNNER_TEMP/ci-python-logs/hardhat-node.log" ]; then
+              sed -E 's/Private Key: 0x[0-9a-fA-F]+/Private Key: <redacted>/g' \
+                "$RUNNER_TEMP/ci-python-logs/hardhat-node.log" \
+                > "$RUNNER_TEMP/ci-python-logs/hardhat-node-sanitized.log"
+              rm -f "$RUNNER_TEMP/ci-python-logs/hardhat-node.log"
+            fi
+          }
+          trap cleanup EXIT
+
+          python - <<'PY'
+          import sys, time, httpx
+          for _ in range(60):
+              try:
+                  k = httpx.post("http://127.0.0.1:5001/api/v0/version", timeout=2.0)
+                  r = httpx.post(
+                      "http://127.0.0.1:8545",
+                      json={"jsonrpc": "2.0", "method": "eth_chainId", "params": [], "id": 1},
+                      timeout=2.0,
+                  )
+                  if k.status_code == 200 and r.status_code == 200:
+                      print("Services ready: Kubo", k.json()["Version"], "RPC", r.json()["result"])
+                      sys.exit(0)
+              except Exception:
+                  pass
+              time.sleep(0.5)
+          print("ERROR: Kubo or Hardhat node failed to become ready within 30s", file=sys.stderr)
+          sys.exit(1)
+          PY
+
+          npm --prefix contracts run deploy:local
+          python -m pytest backend/tests oracle/tests -v --junitxml="$RUNNER_TEMP/ci-python-logs/pytest-results.xml"
+
+      - name: Upload Python test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-test-results
+          path: ${{ runner.temp }}/ci-python-logs/pytest-results.xml
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload sanitized integration logs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-integration-failure-logs
+          path: |
+            ${{ runner.temp }}/ci-python-logs/kubo.log
+            ${{ runner.temp }}/ci-python-logs/hardhat-node-sanitized.log
+          retention-days: 14
+          if-no-files-found: warn

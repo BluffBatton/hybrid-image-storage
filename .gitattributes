@@ -1,0 +1,3 @@
+# Preserve exact LF line endings for Lab 1 synthetic dataset CSV files
+# so SHA-256 verification against data/metadata.json works across OSes.
+data/**/*.csv text eol=lf
