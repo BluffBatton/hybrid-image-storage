@@ -69,7 +69,7 @@
 | OPT-3 | Перевірка криптографічного підпису оракула (ECDSA / EIP-712) | Не реалізується без окремого завдання | Не обрано (не реалізується) |
 | OPT-4 | Кілька оракулів (M-of-N) | Не реалізується без окремого завдання | Не обрано (не реалізується) |
 | OPT-5 | Порівняння вартості з мережею другого рівня (L2) | Не реалізується без окремого завдання | Не обрано (не реалізується) |
-| OPT-6 | Автоматичний запуск тестів, покриття і статичного аналізу на кожен коміт | **Обрано.** `.github/workflows/ci.yml` (5 jobs: `dataset`, `contracts-hardhat`, `contracts-foundry`, `security-slither`, `python-integration`) + `scripts/ci/check_lcov.py` і `scripts/ci/check_slither.py` | Частково виконано (workflow підготовлено та локально валідовано; hosted GitHub Actions ще не запускався до `git push`, очікує підтвердження реальним успішним CI run) |
+| OPT-6 | Автоматичний запуск тестів, покриття і статичного аналізу на кожен коміт | **Обрано.** `.github/workflows/ci.yml` (5 jobs: `dataset`, `contracts-hardhat`, `contracts-foundry`, `security-slither`, `python-integration`) + `scripts/ci/check_lcov.py` і `scripts/ci/check_slither.py` | **Виконано** (підтверджено реальним hosted-запуском GitHub Actions у гілці `feature/lab2-blockchain`, коміт `8d8e1045c3cdb03078cab9aa247b226bb11b9748`, run [#46173695800](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46173695800): усі 5/5 jobs `success`, сформовано 4 артефакти CI) |
 
 ## 3. Попередній перелік контрольних вразливостей (6 обов’язкових класів)
 

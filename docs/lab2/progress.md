@@ -4,7 +4,7 @@
 
 ## Поточний стан
 
-Блокчейн-частину ЛР №2 повністю реалізовано й перевірено на локальному середовищі (Hardhat Network `chainId=31337` + нативний IPFS Kubo `0.43.1`), а також підготовлено до розгортання та верифікації в Ethereum Sepolia (`chainId=11155111`) і запуску в GitHub Actions CI. **Реальне розгортання та верифікація в Sepolia (`REQ-D2`) і hosted-запуск GitHub Actions CI (`OPT-6`) ще не виконувалися.**
+Блокчейн-частину ЛР №2 повністю реалізовано, перевірено локально та підтверджено реальним hosted-запуском **GitHub Actions CI** у гілці `feature/lab2-blockchain` (додаткове завдання **`OPT-6` виконано**). **Реальне розгортання та верифікація в Ethereum Sepolia (`REQ-D2`) ще не виконувалися.**
 
 ## Виконані задачі
 
@@ -14,13 +14,12 @@
 - [x] Виконано статичний аналіз **Slither `0.11.6`** (`0 High/Critical`, `0` підтверджених вразливостей; 4 розібраних базових зауваження) та оформлено контрольний список 6 класів вразливостей (`REQ-T3`, `REQ-T4`, `docs/lab2/security-analysis.md`).
 - [x] Проведено газовий benchmark (`baseline.json` незмінний), реалізовано 3 газові оптимізації (розгортання `−208 312 gas / −5.49%`, головний сценарій `−3 668 gas / −0.55%`), згенеровано SVG-діаграму й розрахунок вартості в ETH/USD (`REQ-G1..REQ-G4`, `docs/lab2/gas-analysis.md`).
 - [x] Виконано **`OPT-1`**: 8 fuzz-тестів (`16 000` ітерацій на 2 seed) та 4 системні stateful-інваріанти `INV-01..INV-04` (`512` runs / `32 768` викликів, `0` revert, `fail_on_revert = true`), звіт у `docs/lab2/fuzz-analysis.md`.
-- [x] Підготовлено й локально валідовано GitHub Actions CI (`.github/workflows/ci.yml`, `scripts/ci/check_lcov.py`, `scripts/ci/check_slither.py`).
+- [x] Виконано **`OPT-6`**: реалізовано `.github/workflows/ci.yml` і підтверджено реальним hosted-запуском GitHub Actions у гілці `feature/lab2-blockchain` (коміт `8d8e1045c3cdb03078cab9aa247b226bb11b9748`, run [#46173695800](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46173695800)): усі 5/5 jobs `success`, сформовано 4 артефакти (`hardhat-coverage-lcov`, `foundry-coverage-and-fuzz`, `slither-security-reports`, `python-test-results`).
 - [x] Підготовлено єдині скрипти `contracts/scripts/deploy.ts` (`localhost`/`sepolia`), `contracts/scripts/verify-sepolia.ts`, `scripts/seed_demo.py`, `scripts/run_demo.py` (17 кроків + `--include-incident-demo`), локальний EIP-1559 підпис транзакцій у `backend/blockchain_client.py` та оновлено документацію (`README.md`, `contracts/README.md`, `backend/README.md`, `oracle/README.md`, `docs/lab2/requirements-checklist.md`).
 
 ## Залишилися задачі (ЛР №2)
 
-- [ ] Виконати узгоджений `git commit`/`git push` та підтвердити успішний hosted-запуск `.github/workflows/ci.yml` у GitHub Actions (фінальне закриття `OPT-6`).
-- [ ] Виконати реальне розгортання в Ethereum Sepolia (`deploy:sepolia`), верифікацію коду на Sepolia Etherscan (`verify:sepolia`), прогін `seed_demo.py` / `run_demo.py --network sepolia` та зафіксувати реальні адреси й хеші транзакцій у `README.md` і звіті (`REQ-D2`, `REQ-D3`).
+- [ ] Підготувати тестові гаманці, отримати Sepolia ETH, виконати реальне розгортання в Ethereum Sepolia (`deploy:sepolia`), верифікацію коду на Sepolia Etherscan (`verify:sepolia`), прогін `seed_demo.py` / `run_demo.py --network sepolia` та зафіксувати реальні адреси й хеші транзакцій у `README.md` і звіті (`REQ-D2`, `REQ-D3`).
 - [ ] Підготувати фінальний звіт ЛР №2 з усіма 5 обов’язковими скріншотами (`REQ-R1..REQ-R3`).
 
 ## Ключові архітектурні рішення
@@ -41,3 +40,4 @@
 | `generate_data.py --check`, `tsc --noEmit`, `compile`, `npm run test` | 2026-11-28 | **PASS:** датасет `"checks": "OK"`, `0` помилок TS, **58/58 Mocha-тестів**. |
 | Hardhat + Foundry coverage, fuzz, invariants, Slither + CI gates | 2026-11-28 | **PASS:** Hardhat Line `100.00%` (`190/190`), Foundry Line `100.00%` (`201/201`) + Branch `100.00%` (`37/37`), Foundry `8` branch + `8` fuzz + `4` invariants (`0` reverts, `fail_on_revert = true`), Slither `4` розібраних базових зауваження (`0 High`, `0` нових). |
 | `node scripts/verify-sepolia.ts` (без маніфесту Sepolia) | 2026-11-28 | **PASS (очікуваний захист):** коректно запускається на Node `24.16.0` і повідомляє про відсутність `contracts/deployments/sepolia.json`. |
+| Hosted GitHub Actions CI (`feature/lab2-blockchain`, коміт `8d8e1045c3cdb03078cab9aa247b226bb11b9748`, run `#46173695800`) | 2026-11-28 | **PASS:** усі 5/5 jobs `success` (`dataset`, `contracts-hardhat`, `contracts-foundry`, `security-slither`, `python-integration`); Line `100.00%`, Branch `100.00%`, Slither gate `PASS`, 4 артефакти CI. |

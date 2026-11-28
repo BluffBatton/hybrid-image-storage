@@ -15,7 +15,7 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
   - реалізовано позаланцюгове сховище (`backend/`: AES-256-GCM, SHA-256, IPFS Kubo `0.43.1`, локальна холодна копія, клієнт `web3.py` із локальним EIP-1559 підписом транзакцій) та Python Mock Oracle (`oracle/mock_oracle.py`);
   - створено єдині скрипти розгортання (`contracts/scripts/deploy.ts`), верифікації (`contracts/scripts/verify-sepolia.ts`), наповнення даними (`scripts/seed_demo.py`) і повної 17-крокової демонстрації (`scripts/run_demo.py`);
   - пройшли всі тести й перевірки якості: **58 Mocha-тестів**, **32 Python-тести** (`pytest`), **8 Solidity branch-тестів**, **8 fuzz-тестів** та **4 інваріанти** Foundry, **Line Coverage `100.00%`**, **Branch Coverage `100.00%`**, статичний аналіз **Slither `0.11.6`** (`0 High`, `0` підтверджених вразливостей) та газовий benchmark;
-  - підготовлено GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6`; очікує запуску після `git push`).
+  - підтверджено автоматичний GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6` — усі 5 jobs `success` у гілці `feature/lab2-blockchain`, run [#46173695800](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46173695800)).
   - **Розгортання та верифікація в Sepolia ще не виконувалися** (очікують налаштування локального `.env` та тестового Sepolia ETH); адреси Sepolia буде додано сюди після реального деплою.
 - **ЛР №3–4 (заплановано, не реалізовано):** FastAPI HTTP API, PostgreSQL, RAM-кеш, навчання Random Forest/LightGBM та браузерний інтерфейс (`frontend/`, `ml/`).
 
