@@ -17,7 +17,7 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
   - пройшли всі тести й перевірки якості: **58 Mocha-тестів**, **32 Python-тести** (`pytest`), **8 Solidity branch-тестів**, **8 fuzz-тестів** та **4 інваріанти** Foundry, **Line Coverage `100.00%`**, **Branch Coverage `100.00%`**, статичний аналіз **Slither `0.11.6`** (`0 High`, `0` підтверджених вразливостей) та газовий benchmark;
   - підтверджено автоматичний GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6` — усі 5 jobs `success` у гілці `feature/lab2-blockchain`, run [#46201588169](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46201588169));
   - **усі три контракти розгорнуто та верифіковано в Ethereum Sepolia (`chainId = 11155111`)**, виконано `seed`, повний 17-кроковий `demo` та аварійний сценарій `pause → replaceOracle → unpause → restoreOracle` (повний протокол у `docs/lab2/sepolia-deployment.md`). Оформлення фінального звіту та обов’язкових скріншотів виконується окремим кроком.
-- **ЛР №3–4 (заплановано, не реалізовано):** FastAPI HTTP API, PostgreSQL, RAM-кеш, навчання Random Forest/LightGBM та браузерний інтерфейс (`frontend/`, `ml/`).
+- **ЛР №3 (ML-компонент завершено й зафіксовано в гілці `feature/lab3-ml`; `LAB3-00..LAB3-05R` + `LAB3-ML-CHECKPOINT`):** погоджено специфікацію, матрицю вимог, 14-етапний план і дизайн-систему `Hybrid Storage` у `docs/lab3/`; реалізовано відтворюваний Data Pipeline, навчання й підбір 26 конфігурацій (`PoissonRegressor`, `RandomForestRegressor`, `LGBMRegressor` vs `Baseline lag1`), калібрування 80% інтервалів на `VAL_CAL`, фінальне оцінювання на `TEST` (переможець `LGBMRegressor / lgbm_11`, `MAE = 0.5824`, `+30.69%` vs baseline, `НФВ-02/НФВ-07: PASS`), 8 наукових графіків, захищений за SHA-256 production-інференс із нативним TreeSHAP, `ml/trusted_artifacts.json`, `ml/MODEL_CARD.md` і `59` автоматизованих ML-тестів. PostgreSQL, Oracle Service, RAM-кеш, FastAPI та браузерний інтерфейс (`frontend/`) заплановані в етапах `LAB3-06..LAB3-13`.
 
 ## Структура
 
@@ -35,9 +35,10 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
 | `contracts/` | `ImageRegistry`, `AccessPayment`, `CacheAuditRegistry`, тести Hardhat/Foundry, скрипти `deploy`/`verify`/`benchmark-gas` |
 | `scripts/` | Єдині скрипти `seed_demo.py`, `run_demo.py` та CI-перевірки порогів (`scripts/ci/`) |
 | `frontend/` | Майбутній браузерний інтерфейс і взаємодія з гаманцем (ЛР №3–4) |
-| `ml/` | Майбутнє навчання Random Forest і LightGBM, прогнозування та підготовка плану кешування (ЛР №3–4) |
+| `ml/` | Конвеєр підготовки даних, навчання/підбір моделей, калібрування, оцінювання, верифікований інференс із TreeSHAP, `MODEL_CARD.md`, `trusted_artifacts.json` і `59` тестів (`pytest`) |
 | `oracle/` | Python Mock Oracle (`mock_oracle.py`) та тести `pytest` для публікації аудитів у `CacheAuditRegistry` |
 | `docs/lab2/` | Специфікація, журнал, звіти тестів, покриття, безпеки Slither, газу та фазингу ЛР №2 |
+| `docs/lab3/` | Технічна специфікація, матриця вимог, план реалізації, дизайн-система та журнал ЛР №3 |
 | `docs/diagrams/` | Діаграми, експортовані з поточної версії звіту ЛР №1 |
 | `.env.example` | Приклад налаштувань майбутніх сервісів без секретів |
 

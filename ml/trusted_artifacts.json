@@ -1,0 +1,21 @@
+{
+  "algorithm": "LGBMRegressor",
+  "calibration_file": "calibration.json",
+  "calibration_sha256": "2398483d4e83711b86d57b63e6f452673e1d0a8d4d3849fd8ff123eca9c964c2",
+  "config_id": "lgbm_11",
+  "feature_columns": [
+    "lag1",
+    "lag2",
+    "lag7",
+    "mean7",
+    "weekday"
+  ],
+  "model_artifact_path": "models/lightgbm_best.joblib",
+  "model_id": "lightgbm",
+  "model_manifest_file": "model_manifest.json",
+  "model_manifest_sha256": "cd9d5eba8ff72476335988d667fc485e288ac458d6368377aa2c123268129a66",
+  "model_sha256": "d63a60414b0cea5ca2d82f23e13b227db1650fff9e90baefd6f2ddd6f8d07abc",
+  "nominal_coverage": 0.8,
+  "schema_version": "1.0",
+  "val_cal_sha256": "aef12a03b20443a05db9d97ca21daa8a808062dc64246d13be0317b7c80bbee0"
+}
