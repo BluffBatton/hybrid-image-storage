@@ -4,7 +4,7 @@
 
 Усього заплановано **58 обов’язкових тест-кейсів** (модульні, інтеграційні, негативні, на події, reentrancy, керування часом локальної мережі) + **4 фазинг/інваріантні набори** (`INV-01..INV-04`). Стек тестів: Hardhat 3 + Mocha + `ethers.js`.
 
-> Статус на поточний момент: **усі 58 обов’язкових тестів Hardhat/Mocha (`ImageRegistry` 14 + `AccessPayment` 24 + `CacheAuditRegistry` 15 + `Integration INT-01..INT-05` 5) реалізовано й успішно пройдено (58/58)**; додатково реалізовано **8 ізольованих Solidity-тестів Foundry** (`BranchCoverage.t.sol`, Line `100.00%`, Branch `100.00%`), **8 fuzz-тестів** (`Fuzz.t.sol`, 1 000 ітерацій × 2 seed = 16 000) і **4 stateful-інваріанти `INV-01..INV-04`** (`Invariants.t.sol`, 256 runs × depth 64 × 2 seed = 32 768 викликів, **OPT-1 виконано**), а також **24 Python-тести** (`18` модульних + `6` живих інтеграційних проти IPFS Kubo `0.43.1` і Hardhat Network).
+> Статус на поточний момент: **усі 58 обов’язкових тестів Hardhat/Mocha (`ImageRegistry` 14 + `AccessPayment` 24 + `CacheAuditRegistry` 15 + `Integration INT-01..INT-05` 5) реалізовано й успішно пройдено (58/58)**; додатково реалізовано **8 ізольованих Solidity-тестів Foundry** (`BranchCoverage.t.sol`, Line `100.00%`, Branch `100.00%`), **8 fuzz-тестів** (`Fuzz.t.sol`, 1 000 ітерацій × 2 seed = 16 000) і **4 stateful-інваріанти `INV-01..INV-04`** (`Invariants.t.sol`, 256 runs × depth 64 × 2 seed = 32 768 викликів, `fail_on_revert = true`, **OPT-1 виконано**), а також **32 Python-тести** (`25` модульних + `7` живих інтеграційних проти IPFS Kubo `0.43.1` і Hardhat Network, включно з живою локальною EIP-1559 транзакцією).
 
 ## 1. Структура тестів і fixtures
 
@@ -15,7 +15,7 @@
 - `contracts/foundry-test/BranchCoverage.t.sol` — ізольовані Solidity-тести Foundry (`forge coverage`) для реального машинного вимірювання Branch Coverage (`BRDA`/`BRF`/`BRH`, 8 тестів, **реалізовано й пройдено**).
 - `contracts/foundry-test/Fuzz.t.sol` — 8 stateless fuzz-тестів усіх трьох контрактів (`1 000` runs на тест, **реалізовано й пройдено**).
 - `contracts/foundry-test/Invariants.t.sol` — `SystemHandler` (13 дій) і 4 системні stateful-інваріанти `INV-01..INV-04` (`OPT-1`, `256` runs × `depth 64`, **реалізовано й пройдено**).
-- `backend/tests/test_storage_unit.py` (12 модульних), `backend/tests/test_storage_integration.py` (2 живих інтеграційних), `backend/tests/test_e2e_integration.py` (2 живих інтеграційних: 19-кроковий головний сценарій і матриця негативних сценаріїв), `oracle/tests/test_mock_oracle.py` (6 модульних + 2 живих інтеграційних) — **24/24 пройдено**.
+- `backend/tests/test_storage_unit.py` (12 модульних), `backend/tests/test_storage_integration.py` (2 живих інтеграційних), `backend/tests/test_e2e_integration.py` (2 живих інтеграційних: 19-кроковий головний сценарій і матриця негативних сценаріїв), `backend/tests/test_deployment_and_signing.py` (7 модульних + 1 живий локальний EIP-1559 тест підпису), `oracle/tests/test_mock_oracle.py` (6 модульних + 2 живих інтеграційних) — **32/32 пройдено**.
 - Тестовий mock (лише для тестів, не production): `contracts/contracts/mocks/ReentrantAttacker.sol` (**реалізовано**) для перевірки захисту `withdraw` від повторного входу та обробки `TransferFailed`.
 - Спільні fixtures із розділеними акаунтами: `admin`, `pauser`, `oracle`, `newOracle`, `owner`, `buyer`, `otherUser`.
 

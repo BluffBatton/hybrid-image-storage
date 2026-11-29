@@ -259,6 +259,6 @@ struct AuditRecord {
 ## 8. Напрями газових оптимізацій (≥ 2 з вимірюванням «до» і «після»)
 
 1. **Упакування полів структур у слоти storage (storage packing):** `ImageRecord` (`owner + registeredAt + status` у 1 слот), `SaleTerms` (`uint128 priceWei + bool enabled` у 1 слот), `AuditRecord` (`periodStart + periodEnd + predictedRequestsScaled + shouldCache` у 1 слот та `oracle + publishedAt` у 1 слот).
-2. **Зменшення витрат пам’яті й лічильників:** `calldata` для `string` і `AuditInput`, `unchecked { ++counter; }` для монотонних лічильників, кешування повторних читань storage у локальні змінні стеку.
+2. **Зменшення витрат пам’яті, міжконтрактних викликів і storage-операцій:** `calldata` для `string` і `AuditInput`, усунення зайвого `exists()` у `AccessPayment`, прямий запис у storage у `registerImage`/`setSale`, кешування повторних читань storage у локальні змінні стеку та математично доведений `unchecked` лише у `AccessPayment.withdraw` після перевірки `available >= amountWei` (лічильники `_nextImageId`/`_nextAuditId` залишено з перевіряною арифметикою Solidity `0.8.38`).
 
 Фактичні вимірювання газу «до» і «після» фіксуються після реалізації в Hardhat.

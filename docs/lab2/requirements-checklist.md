@@ -76,7 +76,7 @@
 Після реалізації та запуску Slither для кожного пункту буде оформлено детальне обґрунтування захисту та залишкових ризиків:
 1. Повторний вхід (*Reentrancy*) — `ReentrancyGuard` + CEI у `withdraw` і `buyAccess`, перевірка через `ReentrantAttacker`.
 2. Контроль доступу (*Access Control*) — `AccessControl` (3 ролі), `onlyImageOwner`, заборона прямого `grantRole`/`revokeRole`/`renounceRole` для `ORACLE_ROLE`.
-3. Точність обчислень і переповнення (*Arithmetic / Overflow*) — Solidity `0.8.x` checked arithmetic, `unchecked` лише для монотонних лічильників, фіксований масштаб `PREDICTION_SCALE = 100`.
+3. Точність обчислень і переповнення (*Arithmetic / Overflow*) — Solidity `0.8.38` checked arithmetic (включно з лічильниками `_nextImageId`/`_nextAuditId`), єдиний математично доведений `unchecked` у `AccessPayment.withdraw` після перевірки `available >= amountWei`, фіксований масштаб `PREDICTION_SCALE = 100`.
 4. Відмова в обслуговуванні через цикли (*DoS with Loops*) — відсутність необмежених циклів, усі структури індексуються через `mapping` (`O(1)`).
 5. Залежність від часу (*Timestamp Dependence*) — `block.timestamp` використовується лише для `deadline` у `buyAccess` та фіксації `registeredAt`/`publishedAt`; типовий дрейф ~12–15 с некритичний.
 6. Випередження транзакцій (*Front-Running*) — точна перевірка `msg.value == sale.priceWei` (підвищення ціни призводить до revert) + `deadline` у `buyAccess`.

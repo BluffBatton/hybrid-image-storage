@@ -21,9 +21,11 @@
   - `CacheAuditRegistry`: `0x85B26edFEE87AdBBF9b73623D31df04c6dd01E88` (верифіковано на Sepolia Etherscan);
   - виконано `seed_demo.py --network sepolia`, 17-кроковий `run_demo.py --network sepolia --include-incident-demo` (включно з `publishAudit` `auditId=1` та `pause → replaceOracle → unpause → restoreOracle`), збережено маніфест `contracts/deployments/sepolia.json` і протокол `docs/lab2/sepolia-deployment.md`.
 
+- [x] Підготовлено технічні матеріали для фінального звіту ЛР №2: дві оновлені UML-діаграми (`docs/lab2/diagrams/01_contract_classes_lab2.*` і `02_image_states_lab2.*` у форматах `.mmd`, `.svg`, `.png`), зведений довідник таблиць, інструкцію отримання 5 обов’язкових скріншотів і структуру звіту (`docs/lab2/report-materials.md`), а також аналіз залишкових обмежень Sepolia (`imageId=1, 2`, розбіжність газу local vs Sepolia, особливості балансировника RPC) у `docs/lab2/sepolia-deployment.md`.
+
 ## Залишилися задачі (ЛР №2)
 
-- [ ] Підготувати фінальний університетський звіт ЛР №2, оновити UML-діаграми, перенести публічні адреси Sepolia у звіт і зробити 5 обов’язкових скріншотів (`REQ-R1..REQ-R3`).
+- [ ] Зняти 5 обов’язкових скріншотів за інструкцією `docs/lab2/report-materials.md` §5 та оформити фінальний університетський DOCX-звіт ЛР №2 (`REQ-R1..REQ-R3`).
 
 ## Ключові архітектурні рішення
 
