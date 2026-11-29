@@ -1,42 +1,69 @@
-# Заглушка сервісу оракула (`oracle/`)
+# Сервіс-оракул (`oracle/`)
 
-> Поточний стан (ЛР №2): реалізовано відтворювану Python-заглушку оракула (`oracle/mock_oracle.py`) та тести `pytest` (`oracle/tests/test_mock_oracle.py`) для публікації тестових прогнозів і позаланцюгових JSON-звітів у `CacheAuditRegistry` без реального навчання Random Forest/LightGBM, PostgreSQL і фізичного RAM-кешу (заплановано для ЛР №3–4).
+> **Поточний стан (`LAB3-ORACLE-CHECKPOINT`):**
+> - **Реалізовано й укріплено реальний ML-оракул ЛР №3** (`oracle/reports.py`, `oracle/preparation.py`, `oracle/service.py`, `oracle/tests/test_oracle_service.py` — `14` тестів, та відтворюваний скрипт `scripts/run_lab3_07_live_suite.py`), що поєднує верифіковану заморожену модель LightGBM `lgbm_11`, PostgreSQL `18.7`, IPFS Kubo `0.43.1` та існуючий контракт `CacheAuditRegistry` на локальній Hardhat Network (`chainId=31337`) без змін Solidity.
+> - **Збережено без змін** заглушку ЛР №2 (`oracle/mock_oracle.py`) та всі 8 її тестів (`oracle/tests/test_mock_oracle.py`).
+> - HTTP-ендпоінти FastAPI, Cache Planner, RAM-кеш, Event Indexer та фронтенд заплановані в наступних етапах (`LAB3-08..LAB3-13`).
 
 ## 1. Структура
 
-- `oracle/mock_oracle.py` — формування вхідних ознак із датасету ЛР №1 (`data/processed/daily_features.csv`), детермінована побудова mock-звіту, обчислення SHA-256 за точними байтами файлів, завантаження звіту в IPFS Kubo (`ipfs://<CID>`), публікація в `CacheAuditRegistry` через `web3.py`, перевірка квитанції (`status == 1`), події `AuditPublished`, повторне читання `AuditRecord` і перевірка цілісності звіту.
-- `oracle/tests/test_mock_oracle.py` — 6 модульних тестів + 2 живих інтеграційних тести проти Kubo та Hardhat Network.
+### Реальний ML-оракул (ЛР №3, `LAB3-07`)
+- `oracle/reports.py` — канонічна серіалізація JSON v2.0 (`allow_nan=False`, `sort_keys=True`, UTF-8, LF), пряме кодування 32-байтного SHA-256 моделі у `bytes32` (`model_sha256_to_bytes32`), масштабування `Decimal` (`ROUND_HALF_UP`, `×100` → `uint32`), валідація безпечного `deployment_id`, незмінний запис локальних артефактів (`write_immutable_artifacts`) та 11-польна перевірка позаланцюгового звіту проти `CacheAuditRegistry.getAudit(auditId)` (`verify_offchain_report_against_audit`).
+- `oracle/preparation.py` — завантаження замороженої `lgbm_11` строго через `ml/persistence.py` (перевірка SHA-256 до десеріалізації + `EXPECTED_PRODUCTION_MODEL_SHA256`), чітке розділення режимів `live_runtime` (PostgreSQL `access_log` із метаданими cold-start) та `synthetic_demo` (незмінний `data/processed/daily_features.csv`, обмежений за замовчуванням діапазоном `VAL_SELECT` `2026-10-05..2026-10-11` без доступу до `TEST` і без `target_count`), збереження прогнозу в `ml_forecasts` та ідемпотентна постановка в `oracle_jobs`.
+- `oracle/service.py` — request-driven воркер `OracleService` (один воркер на розгортання з lease-fencing, local-only guard `chainId == 31337`, ключ `ORACLE_PRIVATE_KEY` виключно з env, локальний EIP-1559 підпис із перевіркою відновленого підписанта/`keccak256`/`nonce`/`chainId`/`to`, `COMMIT` підписаних байтів у PostgreSQL **до** `send_raw_transaction`, обмежений exponential backoff retry, pre-broadcast/post-restart reconciliation через `getAuditId(reportHash)` / receipt / mempool навіть при `attempts == max_attempts`, окреме розрізнення `blocked_paused` і `failed_permanent`) + відтворюваний CLI `python -m oracle.service`.
+- `oracle/tests/test_oracle_service.py` — 8 комплексних тестів (модульні, захист від підміни моделі/звіту, local-only guard, fault-injection проти реального PostgreSQL 18.7 та живий E2E проти PostgreSQL + Kubo + Hardhat з перевіркою ідемпотентності).
 
-Повторно використовуються `backend/blockchain_client.py` (ABI напряму з `contracts/artifacts/`), `backend/ipfs_client.py` і функції SHA-256 з `backend/crypto_storage.py` без дублювання коду.
+### Заглушка оракула (ЛР №2, збережено без змін)
+- `oracle/mock_oracle.py` — детермінована заглушка `mock-v1.0` для сценаріїв ЛР №2 (`scripts/run_demo.py`).
+- `oracle/tests/test_mock_oracle.py` — 6 модульних + 2 живих інтеграційних тести ЛР №2.
 
-## 2. Формат вхідних даних та JSON-звіту
+Повторно використовуються `backend/blockchain_client.py` (ABI напряму з `contracts/artifacts/`), `backend/ipfs_client.py`, `backend/crypto_storage.py`, `backend/db/` і `ml/inference.py` / `ml/persistence.py` без дублювання коду.
 
-- **Вхідні дані (`runtime/oracle/input_*.json`):** беруться лише історичні ознаки завершених діб (`lag1`, `lag2`, `lag7`, `mean7`, `weekday`, `date`, `split`) із `data/processed/daily_features.csv` **без** `target_count`; явно зберігається відповідність між `datasetImageId` і реально зареєстрованим on-chain `onchainImageId`. `inputDataHash` обчислюється як SHA-256 точних байтів збереженого JSON-файлу (канонічна серіалізація: `sort_keys=True, indent=2`, LF).
-- **Позаланцюговий JSON-звіт (`runtime/oracle/report_*.json` → `ipfs://<CID>`):** містить `schemaVersion`, `mode: "mock"`, `scenarioType: "retrospective_demo"`, `mockDisclaimer`, `imageId`, `datasetSource`, `modelVersion: "mock-v1.0"`, `periodStart`, `periodEnd`, `predictionScale: 100`, `predictedRequestsScaled` (`uint32`, фіксована кома через `Decimal`, без `float`), `shouldCache` та `inputDataHash`. Демонстраційна дата `2026-10-05` є **ретроспективним відтворенням** історичного запису набору даних ЛР №1, а не прогнозом на наступну добу відносно `publishedAt`. Під час верифікації (`verify_published_report`) перевіряються не лише SHA-256 звіту й вхідних даних, а й узгодженість полів JSON із полями on-chain `AuditRecord`.
-- **Кодування `modelVersion` у `bytes32`:** UTF-8 рядок довжиною `1..31` байт без нульових байтів усередині, доповнений `0x00` праворуч до 32 байтів (`ljust(32, b"\x00")`, повна еквівалентність `ethers.encodeBytes32String` / `decodeBytes32String`).
+## 2. Формат вхідних даних та JSON-звіту реального ML-оракула (`schemaVersion: "2.0"`)
+
+- **Вхідний JSON (`runtime/oracle/<chain_id>/<deployment_id>/input_<idempotency_prefix>.json`):**
+  - `schemaVersion: "2.0"`, `chainId`, `deploymentId`, `contracts: {imageRegistry, cacheAuditRegistry}`, `onchainImageId`, `mode` (`"live_runtime"` | `"synthetic_demo"`), `featureSource`, `forecastDate`, `periodStart`, `periodEnd`, `features: {lag1, lag2, lag7, mean7, weekday}` (строго без `target_count`), а також `datasetImageId` (у `synthetic_demo`) або `historyMetadata` (у `live_runtime`).
+  - `inputDataHash` = `SHA-256` точних канонічних UTF-8 байтів `input_*.json`.
+- **Позаланцюговий JSON-звіт (`runtime/oracle/<chain_id>/<deployment_id>/report_<idempotency_prefix>.json` → `ipfs://<CID>`):**
+  - містить метадані скоупу й ознак, `inputDataHash`, `model: {modelId, configId, algorithm, modelSha256}`, `prediction: {rawPrediction, predictedCount, predictionScale: 100, predictedRequestsScaled, clippedToZero, interval: {low, high, nominalCoverage: 0.8, stratum}}`, `shap: {baseValue, additivityError, contributions[5]}` та явне рішення кешування `cachingDecision: {shouldCache, decisionSource}` (`"cache_planner"` | `"operator_demo"`).
+  - Не містить поля `reportHash` усередині себе (`reportHash` = `SHA-256` точних байтів звіту), не містить локальних шляхів ФС і секретів.
+- **Кодування `modelVersion` у `bytes32`:**
+  - У реальному ML-оракулі: рівно 32 сирі байти `SHA-256` файлу `lightgbm_best.joblib` (`0xd63a60414b0cea5ca2d82f23e13b227db1650fff9e90baefd6f2ddd6f8d07abc`). Перша публікація `publishAudit` автоматично реєструє версію в `CacheAuditRegistry` (`isModelRegistered == True`) без змін Solidity.
+  - У збереженому `oracle/mock_oracle.py`: null-padded ASCII-рядок `"mock-v1.0"` (без змін).
 
 ## 3. Порядок запуску
 
-Передумови: запущені нативний IPFS Kubo (`127.0.0.1:5001`), локальний вузол Hardhat (`npm --prefix contracts run node`) і виконано локальне розгортання (`npm --prefix contracts run deploy:local`).
+### Реальний ML-оракул (`LAB3-07`, лише локальний Hardhat `chainId=31337`)
+
+Передумови: запущені PostgreSQL `18` (`docker compose --env-file .env -f docker/docker-compose.postgres.yml up -d --wait`), нативний IPFS Kubo (`127.0.0.1:5001`), локальний вузол Hardhat (`npm --prefix contracts run node`), виконано `npm --prefix contracts run deploy:local` і `scripts/seed_demo.py --network localhost`, у змінних середовища або `.env` задано `DATABASE_URL`, `TEST_DATABASE_URL` і `ORACLE_PRIVATE_KEY` (ключ локального акаунта оракула Hardhat).
 
 ```powershell
-# Єдина 17-крокова демонстрація всієї системи разом із Mock Oracle (localhost або sepolia)
+# 1) Перший запуск CLI-демонстрації (режим synthetic_demo, VAL_SELECT 2026-10-05)
+.\.venv\Scripts\python.exe -m oracle.service --mode synthetic_demo --image-id 1 --dataset-image-id 783 --forecast-date 2026-10-05 --should-cache true --decision-source operator_demo
+
+# 2) Повторний запуск із тими самими параметрами (підтвердження ідемпотентності без дублювання tx)
+.\.venv\Scripts\python.exe -m oracle.service --mode synthetic_demo --image-id 1 --dataset-image-id 783 --forecast-date 2026-10-05 --should-cache true --decision-source operator_demo
+
+# 3) Усі тести реального ML-оракула (модульні + PostgreSQL fault-injection + регресії LAB3-07R + живий E2E)
+.\.venv\Scripts\python.exe -m pytest oracle/tests/test_oracle_service.py -v
+```
+
+### Mock Oracle ЛР №2 (збережено для зворотної сумісності)
+
+```powershell
+# Єдина 17-крокова демонстрація ЛР №2 (localhost або sepolia)
 .\.venv\Scripts\python.exe scripts/run_demo.py --network localhost
 
-# Автономна демонстрація публікації тестового прогнозу та перевірки цілісності звіту (локальна мережа)
+# Автономна демонстрація Mock Oracle (локальна мережа)
 .\.venv\Scripts\python.exe -m oracle.mock_oracle
 
-# Модульні тести оракула (без Kubo/Hardhat)
-.\.venv\Scripts\python.exe -m pytest oracle/tests/test_mock_oracle.py -k "not test_integration" -v
-
-# Усі тести оракула разом із живими інтеграційними (потребують Kubo + Hardhat + deploy:local)
+# Усі тести Mock Oracle ЛР №2
 .\.venv\Scripts\python.exe -m pytest oracle/tests/test_mock_oracle.py -v
 ```
 
-> Під час запуску в мережі Sepolia (`--network sepolia`) клієнт `backend/blockchain_client.py` автоматично підписує транзакцію `publishAudit` локально за форматом EIP-1559 ключем `ORACLE_PRIVATE_KEY` із локального `.env` (перевіряючи збіг адреси з `contracts/deployments/sepolia.json`).
+## 4. Межі довіри, безпека та обмеження
 
-## 4. Межі довіри та обмеження
-
-- Публікація запису в `CacheAuditRegistry` від адреси з `ORACLE_ROLE` засвідчує **походження** запису, часову мітку `publishedAt`, версію моделі, хеш вхідних даних та незмінність звіту, але **не доводить** наукову точність прогнозу чи фактичне фізичне кешування в RAM.
-- Заглушка `mock-v1.0` не виконує навчання Random Forest або LightGBM і не обчислює метрики MAE.
-- Для локальної демонстрації використовується окремий тестовий акаунт оракула з `runtime/local-deployment.json`; приватні ключі в коді не зберігаються і в консоль не виводяться.
+- Публікація запису в `CacheAuditRegistry` від адреси з `ORACLE_ROLE` засвідчує **походження** запису, часову мітку `publishedAt`, SHA-256 версію моделі, хеш вхідних даних та незмінність звіту, але **не доводить** фізичне перебування файлу в RAM-кеші.
+- `ORACLE_PRIVATE_KEY` зчитується виключно зі змінних середовища / `.env`, не передається через аргументи командного рядка і не логується.
+- На етапі `LAB3-07` реальний ML-оракул примусово відхиляє нелокальні мережі (`chainId != 31337`), щоб виключити масові експериментальні транзакції у Sepolia чи Mainnet.
+- `oracle/service.py` не ухвалює фіктивних рішень кешування за хардкодним порогом: `should_cache` завжди передається явно разом із `decision_source` (`cache_planner` або `operator_demo`).
