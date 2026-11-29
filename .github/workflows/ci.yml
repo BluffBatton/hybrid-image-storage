@@ -338,7 +338,15 @@ jobs:
           PY
 
           npm --prefix contracts run deploy:local
-          python -m pytest backend/tests oracle/tests -v --junitxml="$RUNNER_TEMP/ci-python-logs/pytest-results.xml"
+          # Lab 2 CI scope: 32 original Lab 2 Python tests (full Lab 3 CI for ML, PostgreSQL,
+          # Oracle, API, and Frontend is scheduled separately for LAB3-12).
+          python -m pytest \
+            backend/tests/test_storage_unit.py \
+            backend/tests/test_deployment_and_signing.py \
+            backend/tests/test_storage_integration.py \
+            backend/tests/test_e2e_integration.py \
+            oracle/tests/test_mock_oracle.py \
+            -v --junitxml="$RUNNER_TEMP/ci-python-logs/pytest-results.xml"
 
       - name: Upload Python test results
         if: always()
