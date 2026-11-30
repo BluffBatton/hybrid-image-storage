@@ -54,7 +54,7 @@ async function main() {
   const networkName = isSepolia ? "sepolia" : "localhost";
   const outputPath = isSepolia
     ? path.resolve(process.cwd(), "deployments", "sepolia.json")
-    : path.resolve(process.cwd(), "..", "runtime", "local-deployment.json");
+    : path.resolve(process.env.LOCAL_DEPLOYMENT_OUTPUT?.trim() || path.join("..", "runtime", "local-deployment.json"));
 
   if (isSepolia && existsSync(outputPath) && process.env.CONFIRM_OVERWRITE !== "true") {
     throw new Error(

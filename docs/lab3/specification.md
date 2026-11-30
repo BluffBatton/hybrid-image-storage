@@ -338,7 +338,7 @@
 | **ML & SHAP** | `GET /api/ml/models`, `GET /api/ml/predictions`, `GET /api/ml/predictions/{image_id}`, `POST /api/ml/predict` | Public(read) / `Operator` | Порівняння моделей (фактичні метрики з артефактів), перегляд прогнозів + 80% інтервалу + індивідуальних значень **SHAP (`OPT-4`)** по 5 ознаках; запуск прогнозування для зображення або циклу (з валідацією аномальних вхідних даних для негативного сценарію). |
 | **Cache** | `GET /api/cache/analytics`, `GET /api/cache/simulation`, `POST /api/cache/plan/execute`, `DELETE /api/cache/clear` | Public(read) / `Operator` | Фактична телеметрія RAM-кешу (`used_bytes`, `capacity_bytes`, `hit_rate`, джерела видачі `ram_cache/ipfs/cold_storage`, витіснення), порівняння стратегій кешування (експорт CSV/JSON), виконання плану prefetch. |
 | **Oracle & Audit** | `POST /api/oracle/publish`, `GET /api/oracle/jobs`, `GET /api/audit/reports/{audit_id}`, `POST /api/audit/reports/{audit_id}/verify` | `Operator` / Public(read) | Постановка завдання оракулу, перегляд журналу операцій/retry, читання позаланцюгового JSON-звіту з IPFS і перевірка його SHA-256 проти on-chain `reportHash`. *(Історія `AuditRecord` у UI читається напряму з `CacheAuditRegistry` через `ethers.js`!)* |
-| **Notifications (`OPT-5`)** | `GET /api/notifications`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | Auth | Стрічка сповіщень поточного гаманця (або оператора) за подіями контрактів. |
+| **Notifications (`OPT-5`)** | `GET /api/notifications`, `POST /api/notifications/{notification_id}/read`, `POST /api/notifications/read-all` | Auth | Стрічка поточного гаманця з пагінацією, фільтром `unread_only` і загальним `unread_count`. Позначення одного сповіщення як прочитаного ідемпотентне. Чужий ідентифікатор або ідентифікатор з іншого розгортання повертає `404`. |
 
 ### 7.3. Протокол безпечного некастодіального завантаження (`prepare → wallet tx → confirm`)
 
@@ -354,11 +354,27 @@
    - декодування події `ImageRegistered` із логів саме `ImageRegistry` → перевірка точного збігу `cid` і `originalHash` із `pending_uploads`;
    - контрольний read `ImageRegistry.getImage(imageId)` (`owner`, `cid`, `originalHash`, `status == Active`).
 4. **Анти-replay та двофазна фіналізація ключа:** фаза 1 (`begin_confirm_pending_upload`) атомарно переводить `pending → confirming` і закріплює `(confirmed_image_id, confirmed_tx_hash)` із обмеженнями `UNIQUE (chain_id, deployment_id, registry_address, confirmed_tx_hash)` та `UNIQUE (chain_id, deployment_id, registry_address, confirmed_image_id)`. Після цього ключ атомарно переноситься на диску з `FILE_KEYS_DIR/<chain_id>/<deployment_id>/<registry_address_lower>/staging/{upload_id}.key` у `FILE_KEYS_DIR/<chain_id>/<deployment_id>/<registry_address_lower>/image_{imageId}.key`, і фаза 2 (`finalize_pending_upload_and_upsert_image`) створює запис у `images` та переводить статус у `confirmed`.
-5. **Відновлення AES-ключа при збої між реєстрацією і `confirm` (захист від втрати ключа по TTL):**
-   - **Закінчення TTL у `pending_uploads` ніколи не має призводити до сліпого видалення staging-ключа вже зареєстрованого в блокчейні зображення.**
+5. **Відновлення AES-ключа при збої між реєстрацією і `confirm` (захист від втрати ключа по TTL; уточнено на `LAB3-09B-GATE`/`LAB3-09D`):**
+   - **Закінчення TTL у `pending_uploads` ніколи не призводить до автоматичного видалення staging-ключа.** Причина: відсутність події `ImageRegistered` у поточному блоці не гарантує, що підписана користувачем транзакція не підтвердиться в наступному блоці; безпечне автоматичне видалення потребувало б підписаного користувачем скасування або on-chain дедлайну в Solidity, що виходить за межі незмінного контракту ЛР №2.
    - Повторний виклик `POST /api/images/confirm` дозволяється навіть після `expires_at`, якщо staging-ключ ще на місці, а on-chain транзакція підтверджує реєстрацію `(owner, cid, originalHash)`; для вже підтвердженого `upload_id` із тим самим `tx_hash` і власником повертається ідемпотентний результат.
-   - Перед очищенням будь-якого простроченого `pending_uploads` очищувач **зобов’язаний** перевірити події `ImageRegistered(owner = owner_address, originalHash = original_hash)` у `ImageRegistry`: якщо відповідна on-chain реєстрація знайдена — виконується автоматичне відновлення (перенесення ключа в `FILE_KEYS_DIR/<chain_id>/<deployment_id>/<registry_address_lower>/image_{imageId}.key`, фіналізація запису в `images` та статус `confirmed`); staging-ключ видаляється лише тоді, коли підтверджено відсутність реєстрації в блокчейні.
+   - `reconcile_expired_pending_uploads` перевіряє події `ImageRegistered(owner = owner_address, originalHash = original_hash)`: якщо відповідна on-chain реєстрація знайдена — виконується автоматичне відновлення (перенесення ключа в `FILE_KEYS_DIR/<chain_id>/<deployment_id>/<registry_address_lower>/image_{imageId}.key`, фіналізація запису в `images` та статус `confirmed`); якщо реєстрації немає — запис лише позначається `expired`, а **staging-ключ консервативно зберігається** (ручне очищення поза автоматичним процесом).
 6. **Видача файлу (`GET /api/images/{image_id}/content`):** перед **кожною** видачею (включно з влучанням у RAM-кеш) сервер викликає `AccessPayment.hasAccess(imageId, authenticated_wallet)` (fail-closed).
+
+### 7.4. Підключення вебінтерфейсу (`LAB3-10`)
+
+Локальна адреса FastAPI — `http://127.0.0.1:8000`, префікс HTTP API — `/api`. Єдине джерело схем запитів і відповідей — `/openapi.json`, інтерактивний опис — `/docs`. Для окремого dev origin задайте його в `API_CORS_ORIGINS`. Перед операціями гаманця звірте `chain_id`, мережу та адреси контрактів з `/api/health`.
+
+| Сценарій | Взаємодія з API |
+|---|---|
+| Сесія й ролі | Запросіть `GET /api/auth/nonce?address=…`, підпишіть точний `message` через `signMessage` і передайте `{address, signature, nonce}` у `POST /api/auth/verify`. Для захищених операцій надсилайте `Authorization: Bearer <access_token>`. Отримуйте поточні ролі через `/api/auth/me`. `User` може реєструвати файли та купувати доступ. `Owner` визначається для конкретного зображення. `Operator` дозволяє запуск прогнозування, дії кешу й операції оракула. Дозволи перевіряють API та контракти при виконанні дій. Після зміни мережі, гаманця або завершення сесії виконайте вхід заново. |
+| Каталог і завантаження | Читайте `GET /api/images` та деталі. Для нового зображення надішліть multipart `file` і необов’язковий `title` в `/api/images/prepare`, підпишіть `registerImage(cid, originalHash)` у гаманці й передайте `{upload_id, tx_hash}` у `/api/images/confirm`. Продаж, купівлю, видачу й відкликання доступу підписує гаманець. |
+| Отримання файлу | Для `/api/images/{image_id}/content` читайте відповідь як `Blob` або `ArrayBuffer`. MIME відповідає зображенню, `X-Storage-Source` показує `ram_cache`, `ipfs` або `cold_storage`, а `X-Original-SHA256` містить очікуваний SHA-256. Перевірте SHA-256 у Web Crypto проти `ImageRegistry.getImage(imageId).originalHash` до відображення байтів. `POST …/verify-integrity` виконує серверну контрольну перевірку. |
+| ML, кеш та аудит | `/api/ml/models` повертає зафіксоване порівняння. `/api/ml/predictions*` повертає прогноз, інтервал і TreeSHAP. `/api/cache/analytics` дає поточну телеметрію, `/api/cache/simulation?format=json` або `csv` — офлайн-результати. `POST /api/oracle/publish` повертає `200` для підтвердженого запису або `202` для прийнятого завдання. Стан перевіряйте через `/api/oracle/jobs`. Історію аудиту читайте безпосередньо з `CacheAuditRegistry`. `/api/audit/reports/{audit_id}` повертає перевірену проєкцію звіту, а для клієнтського SHA-256 використовуйте оригінальні байти IPFS за `report_uri`. |
+| Сповіщення | `GET /api/notifications` видає стрічку поточного гаманця з `unread_count`, фільтром `unread_only` і пагінацією. Після `read` або `read-all` оновіть стрічку й лічильник. Переходи до транзакцій будуйте за `tx_hash`. |
+
+Ідентифікатори зображень, прогнозів, планів, завдань, аудитів та сповіщень і суми в wei передаються у JSON як десяткові рядки. Зберігайте їх рядками або використовуйте `BigInt` для викликів контрактів. Для JSON-запитів передавайте великі ID рядками. Пагіновані операції приймають `limit` від 1 до 200 та `offset` від 0 до `Number.MAX_SAFE_INTEGER`.
+
+Помилки операцій мають форму `{detail, code}`. Обробляйте `401` повторним входом, `403` відображенням браку доступу, `404` станом відсутнього ресурсу, `409` поясненням конфлікту або порушення цілісності, `413` повідомленням про розмір, `422` підказкою щодо полів, а `503` станом тимчасової недоступності. `GET /api/health` на `503` повертає типізований стан компонентів.
 
 ---
 
@@ -377,11 +393,14 @@
    - Для кожного прогнозу обчислюються `base_value` і 5 внесків по ознаках (`lag1, lag2, lag7, mean7, weekday`), зберігаються в `ml_forecasts` і візуалізуються на екранах `ML Predictions` та `Image Details`.
 
 2. **`OPT-5` — Сповіщення користувачів за подіями контракту в інтерфейсі:**
-   - Мінімальний `Event Indexer` (реалізується на етапі `OPT-5` без сторонніх брокерів повідомлень) опитує `web3.py get_logs` із контрольною точкою `chain_sync_state` і записує події в `notifications` із `UNIQUE (chain_id, deployment_id, contract_address, tx_hash, log_index, recipient_address)`:
+   - `backend/api/event_indexer.py` запускається у `lifespan` FastAPI та опитує `web3.py get_logs` для трьох контрактів. Перший прохід починається з блока розгортання кожного контракту з маніфесту. Наступні проходи продовжують із `chain_sync_state.last_synced_block + 1`. Опитування типово відбувається кожні 3 с (`INDEXER_POLL_INTERVAL_SECONDS`, діапазон 1–60 с). Під час завершення FastAPI очікує поточний цикл і зупиняє опитування. `EVENT_INDEXER_ENABLED=false` вимикає опитування, а API продовжує читати збережені сповіщення.
+   - Сповіщення та контрольна точка для кожного прочитаного діапазону записуються в одній транзакції. Після збою RPC або БД необроблений діапазон читається повторно. Локальний lock і PostgreSQL advisory lock серіалізують проходи. Дедуплікація кожного отримувача забезпечується `UNIQUE (chain_id, deployment_id, contract_address, tx_hash, log_index, recipient_address)`.
+   - Правила доставки за подіями контрактів
      - `AccessPurchased` → сповіщення власнику та покупцю;
      - `AccessGranted` / `AccessRevoked` → сповіщення користувачу;
      - `ImageStatusChanged` / `FundsWithdrawn` → сповіщення власнику;
-     - `AuditPublished` / `ModelVersionRegistered` / `OracleReplaced` / `Paused` / `Unpaused` → сповіщення оператору.
+     - `AuditPublished` / `ModelVersionRegistered` / `OracleReplaced` / `Paused` / `Unpaused` → сповіщення активному оракулу, чинним власникам `DEFAULT_ADMIN_ROLE` та адресам із `OPERATOR_ADDRESSES`. Адміністраторів, призначених після розгортання, індексатор знаходить за `RoleGranted`, а чинність їхньої ролі підтверджує через `hasRole` на висоті індексації.
+   - Для локальної Hardhat Network (`31337`) індексація використовує останній блок. Для публічної мережі індексатор відступає на 12 блоків від вершини. Глибша реорганізація може залишити застарілі сповіщення або пропуски, оскільки історія блоків не звіряється після просування контрольної точки.
 
 ---
 
@@ -391,8 +410,8 @@
   - `postgres` (`postgres:18-alpine`, healthcheck `pg_isready`);
   - `ipfs` (`ipfs/kubo:v0.43.1`, локальний API `5001`);
   - `hardhat` (Node `24`, локальна мережа `8545`, автоматичний `deploy:local`);
-  - `api` (FastAPI + Uvicorn, підключення до `postgres`, `ipfs`, `hardhat`, монтування `ml/artifacts` і `runtime/`);
-  - `oracle` (request-driven воркер оракула + мінімальний індексатор подій для `OPT-5`);
+  - `api` (FastAPI + Uvicorn, фоновий індексатор подій `OPT-5`, підключення до `postgres`, `ipfs`, `hardhat`, монтування `ml/artifacts` і `runtime/`);
+  - `oracle` (request-driven воркер оракула);
   - `frontend` (Vite / static nginx, проксіювання `/api` на `api`).
 - **Локальний нативний запуск:** збережено можливість запуску сервісів окремо для розробки й тестування.
 - **GitHub Actions CI (`.github/workflows/ci.yml`):** усі 5 існуючих jobs ЛР №2 зберігаються без змін; додаються jobs для ЛР №3: `ml-pipeline-tests`, `backend-api-and-cache-tests` (із service container `postgres:18`), `frontend-build`.

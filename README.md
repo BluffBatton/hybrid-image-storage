@@ -17,7 +17,7 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
   - пройшли всі тести й перевірки якості: **58 Mocha-тестів**, **32 Python-тести** (`pytest`), **8 Solidity branch-тестів**, **8 fuzz-тестів** та **4 інваріанти** Foundry, **Line Coverage `100.00%`**, **Branch Coverage `100.00%`**, статичний аналіз **Slither `0.11.6`** (`0 High`, `0` підтверджених вразливостей) та газовий benchmark;
   - підтверджено автоматичний GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6` — усі 5 jobs `success` у гілці `feature/lab2-blockchain`, run [#46201588169](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46201588169));
   - **усі три контракти розгорнуто та верифіковано в Ethereum Sepolia (`chainId = 11155111`)**, виконано `seed`, повний 17-кроковий `demo` та аварійний сценарій `pause → replaceOracle → unpause → restoreOracle` (повний протокол у `docs/lab2/sepolia-deployment.md`). Оформлення фінального звіту та обов’язкових скріншотів виконується окремим кроком.
-- **ЛР №3 (у процесі в гілці `feature/lab3-ml`; завершено ML-компонент `LAB3-00..LAB3-05R` + `LAB3-ML-CHECKPOINT`, укріплений шар PostgreSQL `LAB3-06`/`LAB3-06R`, укріплений реальний ML-оракул `LAB3-07`/`LAB3-07R` + `LAB3-ORACLE-CHECKPOINT` та укріплену підсистему RAM-кешу, Cache Planner і 5-стратегійного симулятора `LAB3-08`/`LAB3-08R`):** погоджено специфікацію, матрицю вимог, 14-етапний план і дизайн-систему `Hybrid Storage` у `docs/lab3/`; реалізовано відтворюваний Data Pipeline, навчання й підбір 26 конфігурацій (`PoissonRegressor`, `RandomForestRegressor`, `LGBMRegressor` vs `Baseline lag1`), калібрування 80% інтервалів на `VAL_CAL`, фінальне оцінювання на `TEST` (переможець `LGBMRegressor / lgbm_11`, `MAE = 0.5824`, `+30.69%` vs baseline, `НФВ-02/НФВ-07: PASS`), 8 наукових графіків, захищений за SHA-256 production-інференс із нативним TreeSHAP, `ml/trusted_artifacts.json`, `ml/MODEL_CARD.md`, `59` ML-тестів, мінімальний шар PostgreSQL `18.7` (`backend/db/`, 9 таблиць, `docker/docker-compose.postgres.yml`, ізольована тестова роль `image_app_test`, `16` реальних DB-тестів), реальний request-driven сервіс-оракул (`oracle/{reports,preparation,service}.py`, `scripts/run_lab3_07_live_suite.py`, `14` тестів `test_oracle_service.py`, підтверджена публікація LightGBM `lgbm_11` та `isModelRegistered == True` у локальний `CacheAuditRegistry`), а також укріплений потокобезпечний `RAMCache` (single-flight + захист вибраних резидентів плану), `Cache Planner` (обов’язкова AES-GCM+SHA-256 перевірка, ізоляція `cold_path`, єдиний добовий бюджет `НФВ-03`, LRU fallback, незмінний `existing_forecast_id`) і 5-стратегійний симулятор із перевіркою еталонних SHA-256 (`backend/cache/`, `scripts/run_lab3_08_demo.py`, `16` Cache & Concurrency тестів). FastAPI, Event Indexer, браузерний інтерфейс (`frontend/`) та повний CI ЛР №3 заплановані в етапах `LAB3-09..LAB3-13`.
+- **ЛР №3 (у процесі в гілці `feature/lab3-ml`; завершено `LAB3-00..LAB3-08R-CHECKPOINT` і серверний етап `LAB3-09`):** погоджено специфікацію, матрицю вимог, 14-етапний план і дизайн-систему `Hybrid Storage` у `docs/lab3/`; реалізовано ML-конвеєр (`LGBMRegressor / lgbm_11`, `MAE = 0.5824`, `+30.69%` vs baseline, `НФВ-02/НФВ-07: PASS`, 8 графіків, `59` ML-тестів), шар PostgreSQL `18.7` (`backend/db/`, 9 таблиць, `16` DB-тестів), реальний ML-оракул (`oracle/`, `14` тестів), укріплений `RAMCache` + `Cache Planner` + 5-стратегійний симулятор (`backend/cache/`, `16` тестів), а також 25 операцій FastAPI (`LAB3-09`: `backend/api/`, `health`, EIP-191 `auth`, `images` каталог/upload/download/integrity, `ml` + SHAP `OPT-4` API, `cache` analytics/simulation/planner/clear, `oracle` publish/jobs, `audit` reports/verify і Notifications API, OpenAPI `/docs` + `/openapi.json`, 32 API-тести). Повна локальна Python-регресія — 169 тестів. Наступний етап — браузерний інтерфейс (`LAB3-10`). Повний CI ЛР №3 заплановано на `LAB3-12`.
 
 ## Структура
 
@@ -31,10 +31,10 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
 | `analysis.ipynb` | Первинний аналіз даних і базовий прогноз |
 | `requirements-eda.txt` | Залежності для запуску ноутбука |
 | `analysis_output/` | Графіки, висновки та числові результати аналізу |
-| `backend/` | Позаланцюгове сховище (AES-256-GCM, SHA-256, IPFS Kubo, `web3.py` + EIP-1559 підпис), шар PostgreSQL 18 (`backend/db/`: 9 таблиць, `psycopg`), потокобезпечний RAM-кеш + Cache Planner + 5-стратегійний симулятор (`backend/cache/`) та тести `pytest`; FastAPI — `LAB3-09` |
+| `backend/` | Позаланцюгове сховище (AES-256-GCM, SHA-256, IPFS Kubo, `web3.py` + EIP-1559 підпис), PostgreSQL 18 (`backend/db/`: 9 таблиць), RAM-кеш + Cache Planner + симулятор (`backend/cache/`), FastAPI (`backend/api/`: `health`, `auth`, `images`, `ml`, `cache`, `oracle/audit`, індексатор подій, `notifications`, OpenAPI — `LAB3-09A..D`) та тести `pytest` |
 | `docker/` | Мінімальний Docker Compose для локального PostgreSQL 18 (`docker-compose.postgres.yml`) та скрипт ініціалізації тестової БД |
 | `contracts/` | `ImageRegistry`, `AccessPayment`, `CacheAuditRegistry`, тести Hardhat/Foundry, скрипти `deploy`/`verify`/`benchmark-gas` |
-| `scripts/` | Єдині скрипти `seed_demo.py`, `run_demo.py`, `run_lab3_07_live_suite.py`, `run_lab3_08_demo.py` та CI-перевірки порогів (`scripts/ci/`) |
+| `scripts/` | Єдині скрипти `seed_demo.py`, `run_demo.py`, `run_lab3_07_live_suite.py`, `run_lab3_08_demo.py`, `run_lab3_09a_live_check.py`, `run_lab3_09b_live_e2e.py`, `run_lab3_09c_live_e2e.py`, `run_lab3_09d_live_e2e.py` та CI-перевірки порогів (`scripts/ci/`) |
 | `frontend/` | Майбутній браузерний інтерфейс і взаємодія з гаманцем (ЛР №3–4) |
 | `ml/` | Конвеєр підготовки даних, навчання/підбір моделей, калібрування, оцінювання, верифікований інференс із TreeSHAP, `MODEL_CARD.md`, `trusted_artifacts.json` і `59` тестів (`pytest`) |
 | `oracle/` | Реальний ML-оракул ЛР №3 (`reports.py`, `preparation.py`, `service.py`, `14` тестів `test_oracle_service.py`) і незмінний Mock Oracle ЛР №2 (`mock_oracle.py`, `8` тестів `test_mock_oracle.py`) |
@@ -197,7 +197,59 @@ docker ps --filter "name=hybrid-storage-postgres"
 .\.venv\Scripts\python.exe -m pytest backend/tests/test_ram_cache.py backend/tests/test_cache_concurrency.py -v
 ```
 
-*(FastAPI, Event Indexer, браузерний інтерфейс і повний CI ЛР №3 ще не реалізовані — вони заплановані в етапах `LAB3-09..LAB3-13`.)*
+## Запуск серверного FastAPI (ЛР №3, `LAB3-09A..D`)
+
+Для підключення UI використовуйте локальний FastAPI на `http://127.0.0.1:8000` і схеми з `/openapi.json`. Формати ідентифікаторів, роботу з токеном, заголовки файлів та обробку помилок описано в [розділі 7.4 специфікації](docs/lab3/specification.md). Шлях до маніфесту `deploy:local` можна задати через `LOCAL_DEPLOYMENT_OUTPUT`. Типовий шлях залишається `runtime/local-deployment.json`.
+
+На підтапах `LAB3-09A` і `LAB3-09B` реалізовано серверну основу HTTP API та роботу із зображеннями (`backend/api/`: валідація конфігурації з `API_WORKERS=1` і обов’язковим секретом сесій `API_AUTH_SECRET`, lifespan, `GET /api/health`, EIP-191 автентифікація `/api/auth/{nonce,verify,me}`, каталог і деталі `GET /api/images`, `GET /api/images/{image_id}`, некастодіальне завантаження `POST /api/images/prepare` → транзакція гаманця `registerImage` → `POST /api/images/confirm`, fail-closed видача `GET /api/images/{image_id}/content` із `RAM → IPFS → Cold`, перевірка `POST /api/images/{image_id}/verify-integrity`, OpenAPI `/docs` і `/openapi.json`):
+
+1. Переконайтеся, що запущені PostgreSQL `18` (`hybrid-storage-postgres`), локальний IPFS Kubo (`127.0.0.1:5001`), локальний вузол Hardhat (`127.0.0.1:8545`) та виконано `npm --prefix contracts run deploy:local`.
+2. Згенеруйте локальний високоентропійний секрет сесій (≥ 32 символи, без запису в Git) і вкажіть його в `API_AUTH_SECRET` у локальному `.env` або змінних середовища (ніколи не залишайте placeholder `CHANGE_ME_LOCAL_SESSION_SECRET` і не перезаписуйте наявний ключ Sepolia у `.env`):
+
+```powershell
+# Одноразова генерація локального API_AUTH_SECRET (збережіть лише локально)
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+3. Запустіть Uvicorn в однопроцесному режимі (`--workers 1`, обов’язково для in-process `RAMCache`):
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.api.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1
+```
+
+4. Відкрийте у браузері Swagger UI: **`http://127.0.0.1:8000/docs`** (схема OpenAPI: `http://127.0.0.1:8000/openapi.json`, стан сервісів: `http://127.0.0.1:8000/api/health`).
+5. Самостійна перевірка завантаження й скачування через Swagger UI + локальний гаманець:
+   - Викличте `GET /api/auth/nonce?address=<адреса_власника>`, підпишіть поле `message` локальним гаманцем (EIP-191), передайте `{address, signature, nonce}` у `POST /api/auth/verify` і вставте отриманий `access_token` у кнопку **Authorize (`BearerAuth`)** у Swagger UI.
+   - Викличте `POST /api/images/prepare` (multipart JPEG/PNG/WebP ≤ 10 МіБ) → отримайте `upload_id`, `cid`, `original_hash` і `registry_address`.
+   - Підпишіть транзакцію `ImageRegistry.registerImage(cid, original_hash)` локальним гаманцем власника та отримайте `tx_hash`.
+   - Викличте `POST /api/images/confirm` із `{upload_id, tx_hash}` → перевірте появу запису в `GET /api/images` та завантажте файл через `GET /api/images/{image_id}/content` (перевірте заголовки `Cache-Control: no-store`, `X-Storage-Source`, `X-Original-SHA256`) або перевірте цілісність через `POST /api/images/{image_id}/verify-integrity`.
+6. Самостійна перевірка ML, SHAP, Cache, Oracle та Audit (`LAB3-09C`) через Swagger UI:
+   - Відкрийте `GET /api/ml/models` (порівняння 4 заморожених моделей) та `GET /api/cache/simulation` (`?format=json` або `?format=csv`).
+   - Авторизуйтеся гаманцем оператора (`DEFAULT_ADMIN_ROLE` або `ORACLE_ROLE`) через `/api/auth/{nonce,verify}` → **Authorize (`BearerAuth`)**.
+   - Викличте `POST /api/ml/predict`, `GET /api/ml/predictions/{image_id}`, `POST /api/cache/plan/execute`, `GET /api/cache/analytics`, `POST /api/oracle/publish`, `GET /api/oracle/jobs`, а потім публічні `GET /api/audit/reports/{audit_id}` і `POST /api/audit/reports/{audit_id}/verify`.
+7. Запуск автотестів API `LAB3-09A..C` (`19` тестів на реальній `image_storage_test`) та живих HTTP E2E-сценаріїв (`14` і `17` кроків):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_api_auth_health.py backend/tests/test_api_images.py backend/tests/test_api_ml_cache_oracle.py -v
+.\.venv\Scripts\python.exe scripts/run_lab3_09b_live_e2e.py --port 8000
+.\.venv\Scripts\python.exe scripts/run_lab3_09c_live_e2e.py --port 8000
+```
+
+### Перевірка сповіщень через Swagger UI
+
+Індексатор запускається разом з однопроцесним FastAPI. `EVENT_INDEXER_ENABLED` типово має значення `true`, а `INDEXER_POLL_INTERVAL_SECONDS` — `3` (допустимі цілі значення від 1 до 60). Події читаються з підтверджених блоків і записуються в PostgreSQL разом із контрольною точкою. Правила доставки за подіями описано в [розділі 8 специфікації](docs/lab3/specification.md).
+
+1. На локальній мережі `31337` зареєструйте зображення й увімкніть продаж через `AccessPayment.setSale`. Підтвердьте покупку `buyAccess` іншим локальним гаманцем.
+2. Після найближчого циклу опитування авторизуйтеся у Swagger UI окремо як власник і покупець. Для кожного гаманця викличте `GET /api/notifications?unread_only=true`. Обидві відповіді міститимуть `AccessPurchased` з однаковим `tx_hash` та окремими `notification_id`.
+3. Для одного гаманця викличте `POST /api/notifications/{notification_id}/read` зі своїм ідентифікатором. Повторний виклик залишає `is_read=true`. Спроба з ідентифікатором іншого гаманця повертає `404`.
+4. Викличте `POST /api/notifications/read-all`. Перевірте `marked_read` та `unread_count`, а потім перегляньте історію через `GET /api/notifications` без фільтра.
+
+Автоматизована перевірка використовує `TEST_DATABASE_URL` для локальної `image_storage_test` з виділеною тестовою роллю. Для живого сценарію порти `5001`, `8545` і вибраний порт FastAPI мають бути вільними. Сценарій сам запускає ізольований Kubo та Hardhat і зберігає санітизовані докази у `runtime/api/lab3_09d_live_e2e_evidence.json`.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_api_notifications_indexer.py -v
+.\.venv\Scripts\python.exe scripts/run_lab3_09d_live_e2e.py --port 8000
+```
 
 ## Розгортання та верифікація в Ethereum Sepolia
 

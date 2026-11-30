@@ -2627,6 +2627,7 @@ def list_notifications(
     unread_only: bool = False,
     contract_address: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
     """List notifications for a recipient within (chain_id, deployment_id) and optional contract."""
     cid_num = normalize_uint256(chain_id, "chain_id")
@@ -2645,11 +2646,39 @@ def list_notifications(
               AND (%s::boolean = FALSE OR is_read = FALSE)
               AND (%s::text IS NULL OR contract_address = %s)
             ORDER BY created_at DESC, notification_id DESC
-            LIMIT %s
+            LIMIT %s OFFSET %s
             """,
-            (cid_num, dep, recipient, bool(unread_only), c_addr, c_addr, limit),
+            (cid_num, dep, recipient, bool(unread_only), c_addr, c_addr, limit, offset),
         )
         return _normalize_rows(cur.fetchall())
+
+
+def count_unread_notifications(
+    conn: psycopg.Connection,
+    *,
+    chain_id: int,
+    deployment_id: str,
+    recipient_address: str,
+) -> int:
+    """Count unread notifications for a recipient strictly within the deployment scope."""
+    cid_num = normalize_uint256(chain_id, "chain_id")
+    dep = normalize_deployment_id(deployment_id)
+    recipient = normalize_eth_address(recipient_address, "recipient_address")
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT count(*) AS unread
+            FROM notifications
+            WHERE chain_id = %s
+              AND deployment_id = %s
+              AND recipient_address = %s
+              AND is_read = FALSE
+            """,
+            (cid_num, dep, recipient),
+        )
+        row = cur.fetchone()
+    return int(row["unread"]) if row is not None else 0
 
 
 def mark_notification_read(
