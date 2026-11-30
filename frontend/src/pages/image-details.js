@@ -4,6 +4,7 @@ import { actionMessage, ImageActionError, recipientAddress, salePrice } from '..
 import { eth, fileSize, imagePath, readImage, sameAddress } from '../images.js';
 import { downloadVerified, sha256, STORAGE_SOURCES, verifyHashes } from '../integrity.js';
 import { transactionTracker } from '../transaction-ui.js';
+import { mountImageForecast } from './predictions.js';
 import { actionButton, copyButton, element, field, icon, imageNotice, modal, pageHeading, statusBadge } from '../ui.js';
 
 const tabs = [['details', 'Details'], ['access', 'Access'], ['predictions', 'Predictions'], ['audit', 'Audit']];
@@ -39,7 +40,8 @@ function integrityResult(result) {
   return note;
 }
 
-export function mountImageDetails(container, route, { api, chain, context }) {
+export function mountImageDetails(container, route, view) {
+  const { api, chain, context } = view;
   const { address, signal, deployment } = context;
   const id = route.imageId;
   const tab = route.tab ?? 'details';
@@ -68,6 +70,11 @@ export function mountImageDetails(container, route, { api, chain, context }) {
   }
   const content = element('div');
   container.append(nav, content);
+  if (tab === 'predictions') {
+    const refreshForecast = mountImageForecast(content, id, view);
+    reload.addEventListener('click', refreshForecast, { signal });
+    return;
+  }
 
   let metadata;
   let chainState;
@@ -124,9 +131,8 @@ export function mountImageDetails(container, route, { api, chain, context }) {
 
   function render() {
     if (signal.aborted || !metadata) return;
-    if (tab === 'predictions' || tab === 'audit') {
-      content.replaceChildren(imageNotice(tab === 'predictions' ? 'Predictions for this image are planned for a later stage.' :
-        'On-chain audit records for this image are planned for a later stage.'));
+    if (tab === 'audit') {
+      content.replaceChildren(imageNotice('On-chain audit records for this image are planned for a later stage.'));
       return;
     }
     const notices = [];

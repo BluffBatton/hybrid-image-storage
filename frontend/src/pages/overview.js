@@ -1,5 +1,6 @@
 import { networkName } from '../config.js';
 import { element, icon, pageHeading, statusBadge } from '../ui.js';
+import { overviewMetrics } from './overview-metrics.js';
 
 const services = [
   ['api', 'API', 'server'],
@@ -66,7 +67,7 @@ function deploymentDetails(deployment) {
   return content;
 }
 
-export function mountOverview(container, onRefresh) {
+export function mountOverview(container, onRefresh, view) {
   const heading = pageHeading('Overview', 'Monitor service health and inspect the active deployment.');
   const refresh = element('button', 'button secondary refresh-button');
   refresh.type = 'button';
@@ -101,6 +102,7 @@ export function mountOverview(container, onRefresh) {
   const details = element('div', 'deployment-details');
   deployment.append(deploymentHead, details);
   container.replaceChildren(head, state, deployment);
+  const renderMetrics = overviewMetrics(container, view);
 
   return function renderHealth(health, activeDeployment) {
     refresh.setAttribute('aria-disabled', String(health.refreshing));
@@ -118,5 +120,6 @@ export function mountOverview(container, onRefresh) {
     }
     list.replaceChildren(...services.map((service) => serviceTile(service, health, activeDeployment)));
     details.replaceChildren(deploymentDetails(activeDeployment));
+    renderMetrics(health);
   };
 }

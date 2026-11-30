@@ -1,13 +1,17 @@
 import './styles.css';
+import './ml.css';
 import { createApiClient } from './api.js';
 import { API_BASE_URL, networkName } from './config.js';
 import { deploymentFromHealth } from './deployment.js';
 import { createHealthMonitor } from './health.js';
 import { imageChain } from './image-contracts.js';
+import { analysisChain } from './ml-chain.js';
 import { mountCatalog } from './pages/catalog.js';
 import { mountImageDetails } from './pages/image-details.js';
+import { mountModels } from './pages/models.js';
 import { mountOverview } from './pages/overview.js';
 import { mountPlaceholder } from './pages/placeholder.js';
+import { mountPredictions } from './pages/predictions.js';
 import { routes, startRouter } from './router.js';
 import { createSession } from './session.js';
 import { element, icon } from './ui.js';
@@ -116,6 +120,7 @@ function disposeImagePage() {
   imageScope = null;
   imageScopeKey = null;
   imageSessionSignal = null;
+  renderOverview = null;
 }
 
 function renderImagePage(state) {
@@ -123,8 +128,9 @@ function renderImagePage(state) {
   const credentials = session.credentials();
   const active = state.deployment;
   const address = credentials && !state.wrongNetwork ? state.profile?.address : null;
+  const operator = Boolean(address && state.profile?.roles.includes('operator'));
   const key = JSON.stringify([imageRoute.path, active?.id, active?.chainId, state.account?.address, state.account?.chainId,
-    ...(active?.contracts.map((item) => item.address) ?? [])]);
+    operator, ...(active?.contracts.map((item) => item.address) ?? [])]);
   if (imageScopeKey === key && imageSessionSignal === credentials?.signal) return;
   disposeImagePage();
   imageScope = new AbortController();
@@ -132,11 +138,17 @@ function renderImagePage(state) {
   imageSessionSignal = credentials?.signal;
   const signal = credentials ? AbortSignal.any([imageScope.signal, credentials.signal]) : imageScope.signal;
   const context = {
-    address, deployment: active, signal,
+    address, operator, deployment: active, signal,
     isAuthorized: () => Boolean(address && session.credentials()?.signal === credentials.signal && !signal.aborted),
   };
-  const view = { api, chain: active ? imageChain(active, wallet, context) : null, context, session };
-  if (imageRoute.imageId) mountImageDetails(page, imageRoute, view);
+  const view = { api, chain: active ? imageChain(active, wallet, context) : null,
+    analysis: active ? analysisChain(active, wallet) : null, context, session };
+  if (imageRoute.path === '/overview') {
+    renderOverview = mountOverview(page, monitor.refresh, view);
+    renderOverview(health, active);
+  } else if (imageRoute.path === '/predictions') mountPredictions(page, view);
+  else if (imageRoute.path === '/models') mountModels(page, view);
+  else if (imageRoute.imageId) mountImageDetails(page, imageRoute, view);
   else mountCatalog(page, view, imageRoute.path === '/my-images');
 }
 
@@ -160,7 +172,7 @@ document.querySelector('.skip-link').addEventListener('click', (event) => {
 
 const stopRouter = startRouter((route, focus) => {
   disposeImagePage();
-  imageRoute = route.imageId || ['/library', '/my-images'].includes(route.path) ? route : null;
+  imageRoute = route.imageId || ['/overview', '/library', '/my-images', '/predictions', '/models'].includes(route.path) ? route : null;
   document.title = `${route.label} · Hybrid Storage`;
   byId('active-page').textContent = route.label;
   for (const [path, link] of navLinks) {
@@ -168,11 +180,7 @@ const stopRouter = startRouter((route, focus) => {
     if (path === route.path) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  if (route.path === '/overview') {
-    renderOverview = mountOverview(page, monitor.refresh);
-    renderOverview(health, deployment);
-  } else if (imageRoute) {
-    renderOverview = null;
+  if (imageRoute) {
     renderImagePage(session.snapshot());
   } else {
     renderOverview = null;
