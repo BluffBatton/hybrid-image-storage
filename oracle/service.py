@@ -418,6 +418,15 @@ class OracleService:
             chain_id=self.chain_id,
             private_key=oracle_private_key,
         )
+        if not isinstance(forecaster, DemandForecaster):
+            raise OracleServiceError(
+                f"forecaster must be a verified DemandForecaster instance, got {type(forecaster).__name__}"
+            )
+        if forecaster.model_sha256.lower() != EXPECTED_PRODUCTION_MODEL_SHA256.lower():
+            raise OracleServiceError(
+                f"Forecaster model SHA-256 ({forecaster.model_sha256}) does not match "
+                f"expected production model ({EXPECTED_PRODUCTION_MODEL_SHA256})"
+            )
         self.forecaster = forecaster
         self.worker_id = worker_id.strip()
         self.oracle_artifacts_dir = Path(oracle_artifacts_dir)
@@ -518,6 +527,9 @@ class OracleService:
         max_attempts: int = 5,
         features_csv_path: Path = DEFAULT_DATASET_FEATURES_CSV,
         require_val_select_for_demo: bool = True,
+        existing_forecast_id: int | None = None,
+        existing_forecast_stratum: str | None = None,
+        existing_history_metadata: Mapping[str, Any] | None = None,
     ) -> PreparedForecastJob:
         """Atomically persist canonical artifacts and idempotently enqueue oracle_jobs row.
 
@@ -544,6 +556,9 @@ class OracleService:
                 require_val_select_for_demo=require_val_select_for_demo,
                 oracle_artifacts_dir=self.oracle_artifacts_dir,
                 artifact_writer_fn=self._artifact_writer,
+                existing_forecast_id=existing_forecast_id,
+                existing_forecast_stratum=existing_forecast_stratum,
+                existing_history_metadata=existing_history_metadata,
             )
 
     def _load_verified_immutable_artifacts(

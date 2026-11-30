@@ -17,7 +17,7 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
   - пройшли всі тести й перевірки якості: **58 Mocha-тестів**, **32 Python-тести** (`pytest`), **8 Solidity branch-тестів**, **8 fuzz-тестів** та **4 інваріанти** Foundry, **Line Coverage `100.00%`**, **Branch Coverage `100.00%`**, статичний аналіз **Slither `0.11.6`** (`0 High`, `0` підтверджених вразливостей) та газовий benchmark;
   - підтверджено автоматичний GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6` — усі 5 jobs `success` у гілці `feature/lab2-blockchain`, run [#46201588169](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46201588169));
   - **усі три контракти розгорнуто та верифіковано в Ethereum Sepolia (`chainId = 11155111`)**, виконано `seed`, повний 17-кроковий `demo` та аварійний сценарій `pause → replaceOracle → unpause → restoreOracle` (повний протокол у `docs/lab2/sepolia-deployment.md`). Оформлення фінального звіту та обов’язкових скріншотів виконується окремим кроком.
-- **ЛР №3 (у процесі в гілці `feature/lab3-ml`; завершено ML-компонент `LAB3-00..LAB3-05R` + `LAB3-ML-CHECKPOINT`, укріплений шар PostgreSQL `LAB3-06`/`LAB3-06R` і укріплений реальний ML-оракул `LAB3-07`/`LAB3-07R` + `LAB3-ORACLE-CHECKPOINT`):** погоджено специфікацію, матрицю вимог, 14-етапний план і дизайн-систему `Hybrid Storage` у `docs/lab3/`; реалізовано відтворюваний Data Pipeline, навчання й підбір 26 конфігурацій (`PoissonRegressor`, `RandomForestRegressor`, `LGBMRegressor` vs `Baseline lag1`), калібрування 80% інтервалів на `VAL_CAL`, фінальне оцінювання на `TEST` (переможець `LGBMRegressor / lgbm_11`, `MAE = 0.5824`, `+30.69%` vs baseline, `НФВ-02/НФВ-07: PASS`), 8 наукових графіків, захищений за SHA-256 production-інференс із нативним TreeSHAP, `ml/trusted_artifacts.json`, `ml/MODEL_CARD.md`, `59` ML-тестів, мінімальний шар PostgreSQL `18.7` (`backend/db/`, 9 таблиць, `docker/docker-compose.postgres.yml`, ізольована тестова роль `image_app_test`, `16` реальних DB-тестів), а також реальний request-driven сервіс-оракул (`oracle/{reports,preparation,service}.py`, `scripts/run_lab3_07_live_suite.py`, `14` тестів `test_oracle_service.py`, підтверджена публікація LightGBM `lgbm_11` та `isModelRegistered == True` у локальний `CacheAuditRegistry`). RAM-кеш, Cache Planner, FastAPI, Event Indexer та браузерний інтерфейс (`frontend/`) заплановані в етапах `LAB3-08..LAB3-13`.
+- **ЛР №3 (у процесі в гілці `feature/lab3-ml`; завершено ML-компонент `LAB3-00..LAB3-05R` + `LAB3-ML-CHECKPOINT`, укріплений шар PostgreSQL `LAB3-06`/`LAB3-06R`, укріплений реальний ML-оракул `LAB3-07`/`LAB3-07R` + `LAB3-ORACLE-CHECKPOINT` та укріплену підсистему RAM-кешу, Cache Planner і 5-стратегійного симулятора `LAB3-08`/`LAB3-08R`):** погоджено специфікацію, матрицю вимог, 14-етапний план і дизайн-систему `Hybrid Storage` у `docs/lab3/`; реалізовано відтворюваний Data Pipeline, навчання й підбір 26 конфігурацій (`PoissonRegressor`, `RandomForestRegressor`, `LGBMRegressor` vs `Baseline lag1`), калібрування 80% інтервалів на `VAL_CAL`, фінальне оцінювання на `TEST` (переможець `LGBMRegressor / lgbm_11`, `MAE = 0.5824`, `+30.69%` vs baseline, `НФВ-02/НФВ-07: PASS`), 8 наукових графіків, захищений за SHA-256 production-інференс із нативним TreeSHAP, `ml/trusted_artifacts.json`, `ml/MODEL_CARD.md`, `59` ML-тестів, мінімальний шар PostgreSQL `18.7` (`backend/db/`, 9 таблиць, `docker/docker-compose.postgres.yml`, ізольована тестова роль `image_app_test`, `16` реальних DB-тестів), реальний request-driven сервіс-оракул (`oracle/{reports,preparation,service}.py`, `scripts/run_lab3_07_live_suite.py`, `14` тестів `test_oracle_service.py`, підтверджена публікація LightGBM `lgbm_11` та `isModelRegistered == True` у локальний `CacheAuditRegistry`), а також укріплений потокобезпечний `RAMCache` (single-flight + захист вибраних резидентів плану), `Cache Planner` (обов’язкова AES-GCM+SHA-256 перевірка, ізоляція `cold_path`, єдиний добовий бюджет `НФВ-03`, LRU fallback, незмінний `existing_forecast_id`) і 5-стратегійний симулятор із перевіркою еталонних SHA-256 (`backend/cache/`, `scripts/run_lab3_08_demo.py`, `16` Cache & Concurrency тестів). FastAPI, Event Indexer, браузерний інтерфейс (`frontend/`) та повний CI ЛР №3 заплановані в етапах `LAB3-09..LAB3-13`.
 
 ## Структура
 
@@ -31,10 +31,10 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
 | `analysis.ipynb` | Первинний аналіз даних і базовий прогноз |
 | `requirements-eda.txt` | Залежності для запуску ноутбука |
 | `analysis_output/` | Графіки, висновки та числові результати аналізу |
-| `backend/` | Позаланцюгове сховище (AES-256-GCM, SHA-256, IPFS Kubo, `web3.py` + EIP-1559 підпис), шар PostgreSQL 18 (`backend/db/`: 9 таблиць, `psycopg`) та тести `pytest`; FastAPI і RAM-кеш — ЛР №3 |
+| `backend/` | Позаланцюгове сховище (AES-256-GCM, SHA-256, IPFS Kubo, `web3.py` + EIP-1559 підпис), шар PostgreSQL 18 (`backend/db/`: 9 таблиць, `psycopg`), потокобезпечний RAM-кеш + Cache Planner + 5-стратегійний симулятор (`backend/cache/`) та тести `pytest`; FastAPI — `LAB3-09` |
 | `docker/` | Мінімальний Docker Compose для локального PostgreSQL 18 (`docker-compose.postgres.yml`) та скрипт ініціалізації тестової БД |
 | `contracts/` | `ImageRegistry`, `AccessPayment`, `CacheAuditRegistry`, тести Hardhat/Foundry, скрипти `deploy`/`verify`/`benchmark-gas` |
-| `scripts/` | Єдині скрипти `seed_demo.py`, `run_demo.py`, `run_lab3_07_live_suite.py` та CI-перевірки порогів (`scripts/ci/`) |
+| `scripts/` | Єдині скрипти `seed_demo.py`, `run_demo.py`, `run_lab3_07_live_suite.py`, `run_lab3_08_demo.py` та CI-перевірки порогів (`scripts/ci/`) |
 | `frontend/` | Майбутній браузерний інтерфейс і взаємодія з гаманцем (ЛР №3–4) |
 | `ml/` | Конвеєр підготовки даних, навчання/підбір моделей, калібрування, оцінювання, верифікований інференс із TreeSHAP, `MODEL_CARD.md`, `trusted_artifacts.json` і `59` тестів (`pytest`) |
 | `oracle/` | Реальний ML-оракул ЛР №3 (`reports.py`, `preparation.py`, `service.py`, `14` тестів `test_oracle_service.py`) і незмінний Mock Oracle ЛР №2 (`mock_oracle.py`, `8` тестів `test_mock_oracle.py`) |
@@ -181,7 +181,23 @@ docker ps --filter "name=hybrid-storage-postgres"
 .\.venv\Scripts\python.exe -m pytest oracle/tests/test_oracle_service.py -v
 ```
 
-*(RAM-кеш, Cache Planner, FastAPI, Event Indexer і браузерний інтерфейс ще не реалізовані — вони заплановані в етапах `LAB3-08..LAB3-13`.)*
+## Запуск RAM-кешу, Cache Planner і симулятора стратегій (ЛР №3, `LAB3-08`)
+
+Потокобезпечний `RAMCache` (`OrderedDict` + `threading.Lock`, суворий облік місткості `НФВ-04`, fail-closed перевірка `hasAccess` навіть на cache hit), `Cache Planner` (верифікована LightGBM `lgbm_11`, density-ранжування `predicted_count / encrypted_size_bytes`, точний бюджет `НФВ-03` за минулими завершеними добами, graceful fallback на LRU, узгоджена публікація `decision_source="cache_planner"` через `OracleService`) та офлайн-симулятор 5 стратегій (`LRU`, `Persistence (lag1)`, `Poisson Regression`, `Random Forest`, `LightGBM`):
+
+```powershell
+# 1) Офлайн-симуляція 5 стратегій на замороженому TEST (14 діб, seed=42, експорт JSON і CSV)
+.\.venv\Scripts\python.exe -m backend.cache.simulator --output-dir runtime/cache-sim
+
+# 2) Відтворюване live CLI-демо на виділеному локальному Hardhat + IPFS Kubo + PostgreSQL 18
+#    (prefetch -> перший user hit із RAM -> перевірка SHA-256 -> відмова без доступу -> Oracle audit)
+.\.venv\Scripts\python.exe scripts/run_lab3_08_demo.py --run-tests
+
+# 3) Окремий запуск Cache & Concurrency тестів (потрібен TEST_DATABASE_URL)
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_ram_cache.py backend/tests/test_cache_concurrency.py -v
+```
+
+*(FastAPI, Event Indexer, браузерний інтерфейс і повний CI ЛР №3 ще не реалізовані — вони заплановані в етапах `LAB3-09..LAB3-13`.)*
 
 ## Розгортання та верифікація в Ethereum Sepolia
 

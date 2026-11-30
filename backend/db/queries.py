@@ -917,6 +917,157 @@ def get_daily_user_demand(
     return {row["utc_date"]: int(row["demand_count"]) for row in rows}
 
 
+def get_completed_user_served_bytes(
+    conn: psycopg.Connection,
+    *,
+    chain_id: int,
+    deployment_id: str,
+    registry_address: str,
+    before_date: date,
+    lookback_days: int = 7,
+) -> dict[str, Any]:
+    """Sum successful user-served bytes over ALL observed completed UTC days before before_date.
+
+    Temporal & unit semantics (NFR-03):
+    - Counts ONLY ``request_type = 'user' AND status = 'success'`` in
+      ``[effective_start, before_date)`` where ``effective_start = max(before_date - lookback_days,
+      first_full_observed_date_of_catalog)``.
+    - Observed completed days with zero user requests are explicitly included as 0 in the
+      denominator ``observed_days`` (never dividing only by positive-traffic days).
+    - Never reads requests on or after ``before_date`` (strictly leakage-free).
+    - Reconciles units by returning ``total_user_bytes`` (logged ``access_log.bytes_served``),
+      ``total_user_plaintext_bytes`` (``images.size_bytes``), and ``total_user_encrypted_bytes``
+      (``images.encrypted_size_bytes``).
+    """
+    cid_num = normalize_uint256(chain_id, "chain_id")
+    dep = normalize_deployment_id(deployment_id)
+    reg = normalize_eth_address(registry_address, "registry_address")
+    target_d = ensure_utc_date(before_date, "before_date")
+    if isinstance(lookback_days, bool) or not isinstance(lookback_days, int) or lookback_days < 1:
+        raise QueryValidationError("lookback_days must be an integer >= 1")
+
+    start_d = target_d - timedelta(days=lookback_days)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT MIN(registered_at) AS min_registered_at
+            FROM images
+            WHERE chain_id = %s
+              AND deployment_id = %s
+              AND registry_address = %s
+            """,
+            (cid_num, dep, reg),
+        )
+        reg_row = cur.fetchone()
+
+    min_registered_at = reg_row["min_registered_at"] if reg_row is not None else None
+    if min_registered_at is None:
+        return {
+            "start_date": start_d,
+            "effective_start_date": None,
+            "end_date_exclusive": target_d,
+            "lookback_days": lookback_days,
+            "observed_days": 0,
+            "active_traffic_days": 0,
+            "total_user_bytes": 0,
+            "total_user_plaintext_bytes": 0,
+            "total_user_encrypted_bytes": 0,
+            "total_user_requests": 0,
+            "avg_daily_user_bytes": 0.0,
+            "avg_daily_user_plaintext_bytes": 0.0,
+            "avg_daily_user_encrypted_bytes": 0.0,
+            "daily_bytes": {},
+        }
+
+    scope_first_full_day, _ = _first_full_utc_observation_date(
+        ensure_utc_datetime(min_registered_at, "min_registered_at")
+    )
+    effective_start = max(start_d, scope_first_full_day)
+    if effective_start >= target_d:
+        return {
+            "start_date": start_d,
+            "effective_start_date": effective_start,
+            "end_date_exclusive": target_d,
+            "lookback_days": lookback_days,
+            "observed_days": 0,
+            "active_traffic_days": 0,
+            "total_user_bytes": 0,
+            "total_user_plaintext_bytes": 0,
+            "total_user_encrypted_bytes": 0,
+            "total_user_requests": 0,
+            "avg_daily_user_bytes": 0.0,
+            "avg_daily_user_plaintext_bytes": 0.0,
+            "avg_daily_user_encrypted_bytes": 0.0,
+            "daily_bytes": {},
+        }
+
+    start_ts_utc = datetime(effective_start.year, effective_start.month, effective_start.day, tzinfo=timezone.utc)
+    end_exclusive_utc = datetime(target_d.year, target_d.month, target_d.day, tzinfo=timezone.utc)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                (al.timestamp AT TIME ZONE 'UTC')::date AS utc_date,
+                COALESCE(SUM(al.bytes_served), 0)::bigint AS day_bytes,
+                COALESCE(SUM(i.size_bytes), 0)::bigint AS day_plaintext_bytes,
+                COALESCE(SUM(i.encrypted_size_bytes), 0)::bigint AS day_encrypted_bytes,
+                COUNT(*)::bigint AS day_requests
+            FROM access_log al
+            JOIN images i
+              ON i.chain_id = al.chain_id
+             AND i.deployment_id = al.deployment_id
+             AND i.registry_address = al.registry_address
+             AND i.image_id = al.image_id
+            WHERE al.chain_id = %s
+              AND al.deployment_id = %s
+              AND al.registry_address = %s
+              AND al.request_type = 'user'
+              AND al.status = 'success'
+              AND al.timestamp >= %s
+              AND al.timestamp < %s
+            GROUP BY (al.timestamp AT TIME ZONE 'UTC')::date
+            ORDER BY utc_date ASC
+            """,
+            (cid_num, dep, reg, start_ts_utc, end_exclusive_utc),
+        )
+        rows = cur.fetchall()
+
+    observed_days = (target_d - effective_start).days
+    raw_by_day = {row["utc_date"]: int(row["day_bytes"]) for row in rows}
+    daily_bytes = {
+        effective_start + timedelta(days=offset): raw_by_day.get(effective_start + timedelta(days=offset), 0)
+        for offset in range(observed_days)
+    }
+    total_bytes = sum(daily_bytes.values())
+    total_plaintext_bytes = sum(int(row["day_plaintext_bytes"]) for row in rows)
+    total_encrypted_bytes = sum(int(row["day_encrypted_bytes"]) for row in rows)
+    total_requests = sum(int(row["day_requests"]) for row in rows)
+    active_traffic_days = sum(1 for v in daily_bytes.values() if v > 0)
+
+    avg_daily_bytes = (total_bytes / observed_days) if observed_days > 0 else 0.0
+    avg_daily_plaintext_bytes = (total_plaintext_bytes / observed_days) if observed_days > 0 else 0.0
+    avg_daily_encrypted_bytes = (total_encrypted_bytes / observed_days) if observed_days > 0 else 0.0
+
+    return {
+        "start_date": start_d,
+        "effective_start_date": effective_start,
+        "end_date_exclusive": target_d,
+        "lookback_days": lookback_days,
+        "observed_days": observed_days,
+        "active_traffic_days": active_traffic_days,
+        "total_user_bytes": total_bytes,
+        "total_user_plaintext_bytes": total_plaintext_bytes,
+        "total_user_encrypted_bytes": total_encrypted_bytes,
+        "total_user_requests": total_requests,
+        "avg_daily_user_bytes": avg_daily_bytes,
+        "avg_daily_user_plaintext_bytes": avg_daily_plaintext_bytes,
+        "avg_daily_user_encrypted_bytes": avg_daily_encrypted_bytes,
+        "daily_bytes": daily_bytes,
+    }
+
+
 def _first_full_utc_observation_date(registered_at_utc: datetime) -> tuple[date, date | None]:
     """Return (first_full_observed_date, partial_registration_date).
 
@@ -1275,7 +1426,11 @@ def update_ml_forecast_should_cache(
     registry_address: str,
     should_cache: bool,
 ) -> dict[str, Any] | None:
-    """Explicitly record the Cache Planner should_cache decision (True/False) on a forecast."""
+    """Explicitly record the Cache Planner should_cache decision (True/False) on a forecast.
+
+    Refuses with StateTransitionError to silently mutate ``should_cache`` on a forecast row
+    already referenced by an ``oracle_jobs`` publication job.
+    """
     if not isinstance(should_cache, bool):
         raise QueryValidationError("should_cache must be a bool")
     cid_num = normalize_uint256(chain_id, "chain_id")
@@ -1283,6 +1438,42 @@ def update_ml_forecast_should_cache(
     reg = normalize_eth_address(registry_address, "registry_address")
 
     with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT *
+            FROM ml_forecasts
+            WHERE forecast_id = %s
+              AND chain_id = %s
+              AND deployment_id = %s
+              AND registry_address = %s
+            FOR UPDATE
+            """,
+            (forecast_id, cid_num, dep, reg),
+        )
+        existing = _normalize_row(cur.fetchone())
+        if existing is None:
+            return None
+
+        cur.execute(
+            """
+            SELECT job_id
+            FROM oracle_jobs
+            WHERE chain_id = %s
+              AND deployment_id = %s
+              AND forecast_id = %s
+            LIMIT 1
+            """,
+            (cid_num, dep, forecast_id),
+        )
+        linked_job = cur.fetchone()
+        if linked_job is not None:
+            if existing["should_cache"] == should_cache:
+                return existing
+            raise StateTransitionError(
+                f"Cannot mutate should_cache on forecast #{forecast_id} from {existing['should_cache']} "
+                f"to {should_cache}: already referenced by immutable oracle job #{linked_job['job_id']}"
+            )
+
         cur.execute(
             """
             UPDATE ml_forecasts
@@ -1296,6 +1487,98 @@ def update_ml_forecast_should_cache(
             (should_cache, forecast_id, cid_num, dep, reg),
         )
         return _normalize_row(cur.fetchone())
+
+
+def get_daily_prefetch_budget_usage(
+    conn: psycopg.Connection,
+    *,
+    chain_id: int,
+    deployment_id: str,
+    registry_address: str,
+    mode: str,
+    forecast_date: date,
+) -> dict[str, Any]:
+    """Sum conservative prefetch budget already consumed in cache_plans for (scope, mode, date)."""
+    cid_num = normalize_uint256(chain_id, "chain_id")
+    dep = normalize_deployment_id(deployment_id)
+    reg = normalize_eth_address(registry_address, "registry_address")
+    if mode not in _ALLOWED_PLAN_MODES:
+        raise QueryValidationError(f"mode must be one of {sorted(_ALLOWED_PLAN_MODES)}")
+    f_date = ensure_utc_date(forecast_date, "forecast_date")
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT plan_id, prefetch_budget_bytes, status, fallback_mode, items_json
+            FROM cache_plans
+            WHERE chain_id = %s
+              AND deployment_id = %s
+              AND registry_address = %s
+              AND mode = %s
+              AND forecast_date = %s
+              AND fallback_mode = FALSE
+            ORDER BY created_at ASC, plan_id ASC
+            """,
+            (cid_num, dep, reg, mode, f_date),
+        )
+        rows = cur.fetchall()
+
+    consumed_bytes = 0
+    for row in rows:
+        items = row.get("items_json") or []
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            charged = item.get("budget_charged_bytes")
+            if charged is None:
+                charged = item.get("bytes_transferred", 0)
+            consumed_bytes += max(0, int(charged))
+
+    return {
+        "consumed_bytes": consumed_bytes,
+        "plan_count": len(rows),
+    }
+
+
+def get_plan_item_for_forecast(
+    conn: psycopg.Connection,
+    *,
+    chain_id: int,
+    deployment_id: str,
+    registry_address: str,
+    forecast_id: int,
+) -> dict[str, Any] | None:
+    """Return the latest cache_plans.items_json entry referencing forecast_id within scope."""
+    cid_num = normalize_uint256(chain_id, "chain_id")
+    dep = normalize_deployment_id(deployment_id)
+    reg = normalize_eth_address(registry_address, "registry_address")
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT items_json
+            FROM cache_plans
+            WHERE chain_id = %s
+              AND deployment_id = %s
+              AND registry_address = %s
+              AND fallback_mode = FALSE
+            ORDER BY created_at DESC, plan_id DESC
+            LIMIT 200
+            """,
+            (cid_num, dep, reg),
+        )
+        rows = cur.fetchall()
+
+    for row in rows:
+        items = row.get("items_json") or []
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, Mapping) and item.get("forecast_id") == int(forecast_id):
+                return dict(item)
+    return None
 
 
 # ---------------------------------------------------------------------------
