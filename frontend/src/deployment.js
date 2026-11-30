@@ -22,7 +22,8 @@ export function deploymentFromHealth(health) {
     const address = rpc.contracts?.[name];
     if (!isAddress(address ?? '') || (id === String(sepoliaId) &&
         address.toLowerCase() !== sepoliaContracts[name].address.toLowerCase())) return null;
-    entries.push({ ...definition, name, address: getAddress(address) });
+    const deploymentTx = id === String(sepoliaId) ? sepoliaContracts[name].txHash : undefined;
+    entries.push({ ...definition, name, address: getAddress(address), deploymentTx });
   }
   return { id: health.deployment_id, chainId: id, contracts: entries };
 }

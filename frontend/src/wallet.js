@@ -9,7 +9,7 @@ export function isWalletRejection(error) {
 
 export function createWallet(transport) {
   const available = typeof transport?.request === 'function';
-  const provider = available ? new BrowserProvider(transport, 'any') : null;
+  const provider = available ? new BrowserProvider(transport, 'any', { cacheTimeout: -1 }) : null;
 
   async function read(accounts) {
     if (!available) return null;
@@ -23,6 +23,7 @@ export function createWallet(transport) {
 
   return {
     available,
+    provider,
     read,
     async connect() {
       return read(await transport.request({ method: 'eth_requestAccounts' }));

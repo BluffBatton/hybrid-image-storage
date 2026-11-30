@@ -3,6 +3,9 @@ import { createApiClient } from './api.js';
 import { API_BASE_URL, networkName } from './config.js';
 import { deploymentFromHealth } from './deployment.js';
 import { createHealthMonitor } from './health.js';
+import { imageChain } from './image-contracts.js';
+import { mountCatalog } from './pages/catalog.js';
+import { mountImageDetails } from './pages/image-details.js';
 import { mountOverview } from './pages/overview.js';
 import { mountPlaceholder } from './pages/placeholder.js';
 import { routes, startRouter } from './router.js';
@@ -20,6 +23,10 @@ const roles = { user: 'User', owner: 'Owner', operator: 'Operator' };
 let health = { phase: 'loading', report: null, refreshing: false };
 let deployment = null;
 let renderOverview;
+let imageRoute;
+let imageScope;
+let imageScopeKey;
+let imageSessionSignal;
 
 for (const slot of document.querySelectorAll('[data-icon]')) slot.append(icon(slot.dataset.icon));
 
@@ -46,7 +53,8 @@ const api = createApiClient(API_BASE_URL, {
   getSession: () => session.credentials(),
   onUnauthorized: (credentials) => session.unauthorized(credentials),
 });
-const session = createSession({ wallet: createWallet(window.ethereum), api, onChange: renderSession });
+const wallet = createWallet(window.ethereum);
+const session = createSession({ wallet, api, onChange: renderSession });
 const monitor = createHealthMonitor(api, (current) => {
   health = current;
   deployment = deploymentFromHealth(current.report);
@@ -100,6 +108,36 @@ function renderSession(state) {
   switchNetwork.textContent = busy === 'Switching network' ? 'Switching…' : 'Switch Network';
   byId('wallet-message').hidden = !message;
   byId('wallet-message-text').textContent = message ?? '';
+  renderImagePage(state);
+}
+
+function disposeImagePage() {
+  imageScope?.abort();
+  imageScope = null;
+  imageScopeKey = null;
+  imageSessionSignal = null;
+}
+
+function renderImagePage(state) {
+  if (!imageRoute) return;
+  const credentials = session.credentials();
+  const active = state.deployment;
+  const address = credentials && !state.wrongNetwork ? state.profile?.address : null;
+  const key = JSON.stringify([imageRoute.path, active?.id, active?.chainId, state.account?.address, state.account?.chainId,
+    ...(active?.contracts.map((item) => item.address) ?? [])]);
+  if (imageScopeKey === key && imageSessionSignal === credentials?.signal) return;
+  disposeImagePage();
+  imageScope = new AbortController();
+  imageScopeKey = key;
+  imageSessionSignal = credentials?.signal;
+  const signal = credentials ? AbortSignal.any([imageScope.signal, credentials.signal]) : imageScope.signal;
+  const context = {
+    address, deployment: active, signal,
+    isAuthorized: () => Boolean(address && session.credentials()?.signal === credentials.signal && !signal.aborted),
+  };
+  const view = { api, chain: active ? imageChain(active, wallet, context) : null, context, session };
+  if (imageRoute.imageId) mountImageDetails(page, imageRoute, view);
+  else mountCatalog(page, view, imageRoute.path === '/my-images');
 }
 
 connect.addEventListener('click', () => void session.connect());
@@ -121,6 +159,8 @@ document.querySelector('.skip-link').addEventListener('click', (event) => {
 });
 
 const stopRouter = startRouter((route, focus) => {
+  disposeImagePage();
+  imageRoute = route.imageId || ['/library', '/my-images'].includes(route.path) ? route : null;
   document.title = `${route.label} · Hybrid Storage`;
   byId('active-page').textContent = route.label;
   for (const [path, link] of navLinks) {
@@ -131,6 +171,9 @@ const stopRouter = startRouter((route, focus) => {
   if (route.path === '/overview') {
     renderOverview = mountOverview(page, monitor.refresh);
     renderOverview(health, deployment);
+  } else if (imageRoute) {
+    renderOverview = null;
+    renderImagePage(session.snapshot());
   } else {
     renderOverview = null;
     mountPlaceholder(page, route);
@@ -142,11 +185,14 @@ const stopRouter = startRouter((route, focus) => {
 });
 
 function start() {
+  renderImagePage(session.snapshot());
   void session.start();
   void monitor.start();
 }
 
 function stop() {
+  disposeImagePage();
+  if (imageRoute) page.replaceChildren();
   monitor.stop();
   session.stop();
 }
