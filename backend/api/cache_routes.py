@@ -7,7 +7,7 @@ import io
 import json
 import logging
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,6 +21,7 @@ from backend.api.schemas import (
     CacheAnalyticsResponse,
     CacheClearResponse,
     CachePlanExecuteResponse,
+    DailyUserDownloads,
     DeliverySourceBreakdown,
     ErrorResponse,
     ExecuteCachePlanRequest,
@@ -32,10 +33,11 @@ from backend.cache.simulator import (
     run_strategy_simulation,
 )
 from backend.db import get_connection
-from backend.db.queries import _normalize_row
+from backend.db.queries import _normalize_row, _normalize_rows
 from ml.inference import DemandForecaster
 
 LOGGER = logging.getLogger("hybrid_storage.api.cache")
+_DAILY_DOWNLOAD_DAYS = 14
 
 _SIMULATION_CSV_COLUMNS: tuple[str, ...] = (
     "strategy_id",
@@ -165,6 +167,9 @@ def build_cache_router(
     def api_cache_analytics(state: Any = Depends(get_app_state_dep)) -> CacheAnalyticsResponse:
         config: ApiConfig = state.config
         ram_stats = _stats_to_response(state.ram_cache)
+        today = datetime.now(timezone.utc).date()
+        first_day = today - timedelta(days=_DAILY_DOWNLOAD_DAYS - 1)
+        scope = (config.expected_chain_id, config.deployment_id, config.expected_image_registry)
 
         try:
             with get_connection(config.database_url) as conn:
@@ -187,6 +192,19 @@ def build_cache_router(
                         ),
                     )
                     agg_rows = cur.fetchall()
+                    cur.execute(
+                        """
+                        SELECT (timestamp AT TIME ZONE 'UTC')::date AS utc_date, COUNT(*) AS downloads
+                        FROM access_log
+                        WHERE chain_id = %s AND deployment_id = %s AND registry_address = %s
+                          AND request_type = 'user' AND status = 'success'
+                          AND timestamp >= (%s::date::timestamp AT TIME ZONE 'UTC')
+                          AND timestamp < (%s::date::timestamp AT TIME ZONE 'UTC')
+                        GROUP BY utc_date
+                        """,
+                        (*scope, first_day, today + timedelta(days=1)),
+                    )
+                    daily_counts = {row["utc_date"]: int(row["downloads"]) for row in _normalize_rows(cur.fetchall())}
                     cur.execute(
                         """
                         SELECT *
@@ -285,6 +303,14 @@ def build_cache_router(
             prefetch_bytes_served=prefetch_bytes,
             actual_prefetch_ratio=round(prefetch_ratio, 6),
             latest_plan=latest_plan_summary,
+            daily_user_downloads=[
+                DailyUserDownloads(utc_date=day, successful_downloads=daily_counts.get(day, 0))
+                for day in (first_day + timedelta(days=i) for i in range(_DAILY_DOWNLOAD_DAYS))
+            ],
+            cached_image_ids_lru=[
+                str(key.image_id) for key in state.ram_cache.keys_lru_order()
+                if (key.chain_id, key.deployment_id, key.registry_address) == scope
+            ],
         )
 
     @router.get(

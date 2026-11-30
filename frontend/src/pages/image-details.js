@@ -4,6 +4,7 @@ import { actionMessage, ImageActionError, recipientAddress, salePrice } from '..
 import { eth, fileSize, imagePath, readImage, sameAddress } from '../images.js';
 import { downloadVerified, sha256, STORAGE_SOURCES, verifyHashes } from '../integrity.js';
 import { transactionTracker } from '../transaction-ui.js';
+import { mountAuditRecords } from './audit.js';
 import { mountImageForecast } from './predictions.js';
 import { actionButton, copyButton, element, field, icon, imageNotice, modal, pageHeading, statusBadge } from '../ui.js';
 
@@ -70,6 +71,12 @@ export function mountImageDetails(container, route, view) {
   }
   const content = element('div');
   container.append(nav, content);
+  if (tab === 'audit') {
+    const refreshAudit = mountAuditRecords(content, view, { relatedImage: id });
+    if (refreshAudit) reload.addEventListener('click', refreshAudit, { signal });
+    else reload.disabled = true;
+    return;
+  }
   if (tab === 'predictions') {
     const refreshForecast = mountImageForecast(content, id, view);
     reload.addEventListener('click', refreshForecast, { signal });
@@ -131,10 +138,6 @@ export function mountImageDetails(container, route, view) {
 
   function render() {
     if (signal.aborted || !metadata) return;
-    if (tab === 'audit') {
-      content.replaceChildren(imageNotice('On-chain audit records for this image are planned for a later stage.'));
-      return;
-    }
     const notices = [];
     if (!chainState) notices.push(imageNotice('Direct contract reads are unavailable. Reconnect to the active network to use image actions.', 'failed'));
     else if (chainState.registryPaused || chainState.paymentPaused) {

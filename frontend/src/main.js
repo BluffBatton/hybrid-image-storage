@@ -1,11 +1,16 @@
 import './styles.css';
 import './ml.css';
+import './operations.css';
 import { createApiClient } from './api.js';
+import { auditReader } from './audit.js';
 import { API_BASE_URL, networkName } from './config.js';
 import { deploymentFromHealth } from './deployment.js';
 import { createHealthMonitor } from './health.js';
 import { imageChain } from './image-contracts.js';
 import { analysisChain } from './ml-chain.js';
+import { mountNotifications } from './notifications.js';
+import { mountAudit } from './pages/audit.js';
+import { mountCache } from './pages/cache.js';
 import { mountCatalog } from './pages/catalog.js';
 import { mountImageDetails } from './pages/image-details.js';
 import { mountModels } from './pages/models.js';
@@ -26,6 +31,10 @@ const switchNetwork = byId('switch-network');
 const roles = { user: 'User', owner: 'Owner', operator: 'Operator' };
 let health = { phase: 'loading', report: null, refreshing: false };
 let deployment = null;
+let verifiedDeployment = null;
+let notificationScope;
+let notificationKey;
+let unavailableAccount;
 let renderOverview;
 let imageRoute;
 let imageScope;
@@ -62,6 +71,12 @@ const session = createSession({ wallet, api, onChange: renderSession });
 const monitor = createHealthMonitor(api, (current) => {
   health = current;
   deployment = deploymentFromHealth(current.report);
+  if (current.report) {
+    verifiedDeployment = deployment;
+    unavailableAccount = null;
+  } else if (current.phase === 'unavailable' && session.credentials()) {
+    unavailableAccount = session.snapshot().account?.address;
+  }
   session.setDeployment(deployment);
   const summary = {
     loading: 'Checking services…', healthy: 'All services online', degraded: 'Some services degraded',
@@ -113,6 +128,23 @@ function renderSession(state) {
   byId('wallet-message').hidden = !message;
   byId('wallet-message-text').textContent = message ?? '';
   renderImagePage(state);
+  renderNotificationScope(state);
+}
+
+function renderNotificationScope(state) {
+  const credentials = session.credentials();
+  const active = state.deployment;
+  const unavailable = Boolean(!active && health.phase === 'unavailable' && unavailableAccount &&
+    state.account?.address === unavailableAccount && state.account?.chainId === verifiedDeployment?.chainId);
+  const key = credentials && active && !state.wrongNetwork ? credentials.signal : unavailable ? 'unavailable' : null;
+  if (key === notificationKey) return;
+  notificationScope?.abort();
+  notificationKey = key;
+  if (!key) { unavailableAccount = null; return; }
+  notificationScope = new AbortController();
+  const signal = credentials ? AbortSignal.any([credentials.signal, notificationScope.signal]) : notificationScope.signal;
+  mountNotifications(byId('notifications'), { api, context: { signal, deployment: active }, unavailable,
+    ledger: active ? auditReader(active, wallet) : null });
 }
 
 function disposeImagePage() {
@@ -126,11 +158,13 @@ function disposeImagePage() {
 function renderImagePage(state) {
   if (!imageRoute) return;
   const credentials = session.credentials();
-  const active = state.deployment;
+  const isAudit = imageRoute.path.startsWith('/audit') || imageRoute.tab === 'audit';
+  const auditOffline = isAudit && !state.deployment && !health.report && health.phase === 'unavailable';
+  const active = auditOffline ? verifiedDeployment : state.deployment;
   const address = credentials && !state.wrongNetwork ? state.profile?.address : null;
   const operator = Boolean(address && state.profile?.roles.includes('operator'));
   const key = JSON.stringify([imageRoute.path, active?.id, active?.chainId, state.account?.address, state.account?.chainId,
-    operator, ...(active?.contracts.map((item) => item.address) ?? [])]);
+    operator, auditOffline, ...(active?.contracts.map((item) => item.address) ?? [])]);
   if (imageScopeKey === key && imageSessionSignal === credentials?.signal) return;
   disposeImagePage();
   imageScope = new AbortController();
@@ -142,12 +176,15 @@ function renderImagePage(state) {
     isAuthorized: () => Boolean(address && session.credentials()?.signal === credentials.signal && !signal.aborted),
   };
   const view = { api, chain: active ? imageChain(active, wallet, context) : null,
-    analysis: active ? analysisChain(active, wallet) : null, context, session };
+    analysis: active ? analysisChain(active, wallet) : null, context, session, auditOffline,
+    ledger: isAudit && active ? auditReader(active, wallet) : null };
   if (imageRoute.path === '/overview') {
     renderOverview = mountOverview(page, monitor.refresh, view);
     renderOverview(health, active);
   } else if (imageRoute.path === '/predictions') mountPredictions(page, view);
   else if (imageRoute.path === '/models') mountModels(page, view);
+  else if (imageRoute.path === '/cache') mountCache(page, view);
+  else if (imageRoute.path.startsWith('/audit')) mountAudit(page, imageRoute, view);
   else if (imageRoute.imageId) mountImageDetails(page, imageRoute, view);
   else mountCatalog(page, view, imageRoute.path === '/my-images');
 }
@@ -172,12 +209,13 @@ document.querySelector('.skip-link').addEventListener('click', (event) => {
 
 const stopRouter = startRouter((route, focus) => {
   disposeImagePage();
-  imageRoute = route.imageId || ['/overview', '/library', '/my-images', '/predictions', '/models'].includes(route.path) ? route : null;
+  imageRoute = route.imageId || route.auditId || ['/overview', '/library', '/my-images', '/predictions', '/models', '/cache', '/audit'].includes(route.path) ? route : null;
   document.title = `${route.label} · Hybrid Storage`;
   byId('active-page').textContent = route.label;
   for (const [path, link] of navLinks) {
-    link.classList.toggle('active', path === route.path || (path === '/library' && Boolean(route.imageId)));
-    if (path === route.path) link.setAttribute('aria-current', 'page');
+    const current = path === route.path || (path === '/audit' && Boolean(route.auditId));
+    link.classList.toggle('active', current || (path === '/library' && Boolean(route.imageId)));
+    if (current) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   if (imageRoute) {
@@ -200,6 +238,9 @@ function start() {
 
 function stop() {
   disposeImagePage();
+  notificationScope?.abort();
+  notificationKey = undefined;
+  unavailableAccount = null;
   if (imageRoute) page.replaceChildren();
   monitor.stop();
   session.stop();

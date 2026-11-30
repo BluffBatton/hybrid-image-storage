@@ -426,6 +426,11 @@ class DeliverySourceBreakdown(BaseModel):
     bytes_served: int
 
 
+class DailyUserDownloads(BaseModel):
+    utc_date: date
+    successful_downloads: int
+
+
 class CacheAnalyticsResponse(BaseModel):
     """Operational RAMCache + PostgreSQL access_log telemetry for the active deployment scope."""
 
@@ -442,6 +447,8 @@ class CacheAnalyticsResponse(BaseModel):
     prefetch_bytes_served: int
     actual_prefetch_ratio: float
     latest_plan: dict[str, Any] | None = None
+    daily_user_downloads: list[DailyUserDownloads] = Field(default_factory=list)
+    cached_image_ids_lru: list[str] = Field(default_factory=list, description="Active scope: oldest to newest, ready entries only.")
 
 
 class ExecuteCachePlanRequest(BaseModel):

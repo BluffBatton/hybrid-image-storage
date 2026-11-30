@@ -92,7 +92,11 @@ export function overviewMetrics(parent, { api, analysis, context }) {
       recent.append(list);
     } else recent.append(imageNotice(events.status === 'fulfilled' ?
       'No image or audit events in the recent block window.' : 'Recent events could not be read from the active chain.'));
-    const daily = panel('Daily requests', 'The current runtime API provides aggregate counts. A deployment-scoped daily UTC series is unavailable.');
+    const daily = panel('Daily user downloads', 'Successful user deliveries across the last 14 UTC calendar days. The current day is partial.');
+    if (analytics?.daily_user_downloads?.length) {
+      daily.append(barChart(analytics.daily_user_downloads.map((day) => ({ name: day.utc_date,
+        value: day.successful_downloads })), 'Successful deliveries by UTC day'));
+    } else daily.append(imageNotice('The deployment-scoped daily series is unavailable.'));
     root.replaceChildren(kpis, layouts, recent, daily);
   }
 }

@@ -23,7 +23,8 @@ export function deploymentFromHealth(health) {
     if (!isAddress(address ?? '') || (id === String(sepoliaId) &&
         address.toLowerCase() !== sepoliaContracts[name].address.toLowerCase())) return null;
     const deploymentTx = id === String(sepoliaId) ? sepoliaContracts[name].txHash : undefined;
-    entries.push({ ...definition, name, address: getAddress(address), deploymentTx });
+    const deploymentBlock = id === String(sepoliaId) ? sepoliaContracts[name].blockNumber : 0;
+    entries.push({ ...definition, name, address: getAddress(address), deploymentTx, deploymentBlock });
   }
   return { id: health.deployment_id, chainId: id, contracts: entries };
 }

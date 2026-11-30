@@ -9,6 +9,7 @@ Uses:
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import json
@@ -72,7 +73,7 @@ class _FakeIpfs:
     def add(self, payload: bytes, **_kw: Any) -> str:
         if self.fail_add:
             raise IpfsError("Simulated IPFS add failure")
-        cid = f"bafkrei{sha256_bytes(payload).hex()[:52]}"
+        cid = "b" + base64.b32encode(b"\x01\x55\x12\x20" + sha256_bytes(payload)).decode("ascii").rstrip("=").lower()
         self.store[cid] = bytes(payload)
         return cid
 
@@ -528,6 +529,9 @@ def test_cache_analytics_simulation_planner_budget_fallback_and_safe_clear(
         a0 = client.get("/api/cache/analytics").json()
         assert a0["ram_cache"]["used_bytes"] == 0 and a0["ram_cache"]["hit_rate"] == 0.0
         assert a0["actual_prefetch_ratio"] == 0.0 and a0["total_user_requests"] == 0
+        assert a0["cached_image_ids_lru"] == []
+        assert len(a0["daily_user_downloads"]) == 14
+        assert all(day["successful_downloads"] == 0 for day in a0["daily_user_downloads"])
 
         # 2) Simulation JSON & CSV match LAB3-08R verified numbers exactly and are 100% consistent!
         sim_json = client.get("/api/cache/simulation").json()
@@ -565,6 +569,7 @@ def test_cache_analytics_simulation_planner_budget_fallback_and_safe_clear(
         assert p1_data["actual_prefetch_bytes_cached"] == enc_size
         assert p1_data["items"][0]["in_ram_cache_after"] is True
         assert str(tmp_path) not in p1.text  # No local paths leaked!
+        assert client.get("/api/cache/analytics").json()["cached_image_ids_lru"] == ["1"]
 
         # 4) Clear cache while holding an active reservation -> evicts ready entry, preserves reservation & daily budget!
         res_key = CacheKey(LOCAL_CHAIN_ID, DEP_MAIN, REG_IMG_ADDR, 999)
@@ -634,6 +639,17 @@ def test_cache_analytics_simulation_planner_budget_fallback_and_safe_clear(
         assert a1["delivery_sources"]["ram_cache"]["requests"] == 1
         assert a1["prefetch_requests"] >= 1
         assert a1["latest_plan"] is not None
+        assert sum(day["successful_downloads"] for day in a1["daily_user_downloads"]) == 1
+        assert a1["daily_user_downloads"][-1]["utc_date"] == datetime.now(timezone.utc).date().isoformat()
+        ram = app.state.hybrid.ram_cache
+        keys = [CacheKey(LOCAL_CHAIN_ID, dep, REG_IMG_ADDR, img) for dep, img in
+                [(DEP_MAIN, 2**100), (DEP_OTHER, 4), (DEP_MAIN, 3)]]
+        for key in keys:
+            assert ram.put(key, b"encrypted fixture")
+        assert ram.get(keys[0]) is not None
+        for _ in range(2):
+            assert client.get("/api/cache/analytics").json()["cached_image_ids_lru"] == ["3", str(2**100)]
+        assert ram.keys_lru_order() == [keys[1], keys[2], keys[0]]
 
 
 # ---------------------------------------------------------------------------
@@ -905,9 +921,22 @@ def test_oracle_publish_idempotency_recovery_audit_tamper_and_operator_rbac(
         # 8) Tampered IPFS report MUST be rejected with 409 audit_report_tampered!
         rep_cid = conf_data["job"]["report_uri"].removeprefix("ipfs://")
         orig_rep_bytes = ipfs.store[rep_cid]
+        raw_url = f"/api/audit/reports/{audit_id}?format=raw"
+        raw = client.get(raw_url)
+        assert raw.status_code == 200 and raw.headers["content-type"] == "application/octet-stream"
+        assert raw.content == orig_rep_bytes
+        assert client.get(f"/api/audit/reports/{audit_id}?format=json").json() == r_aud.json()
+        assert client.get("/api/audit/reports/2?format=raw").status_code == 404
+        original_uri = chain_st.audits[int(audit_id)]["report_uri"]
+        chain_st.audits[int(audit_id)]["report_uri"] = "ipfs://invalid-cid"
+        assert client.get(raw_url).json()["code"] == "invalid_report_uri"
+        chain_st.audits[int(audit_id)]["report_uri"] = original_uri
+        del ipfs.store[rep_cid]
+        assert client.get(raw_url).status_code == 503
         tampered_rep_bytes = orig_rep_bytes.replace(b"true", b"false", 1)
         assert tampered_rep_bytes != orig_rep_bytes
         ipfs.store[rep_cid] = tampered_rep_bytes
+        assert client.get(raw_url).status_code == 409
         assert client.get(f"/api/audit/reports/{audit_id}").status_code == 409
         assert client.post(f"/api/audit/reports/{audit_id}/verify").status_code == 409
         ipfs.store[rep_cid] = orig_rep_bytes

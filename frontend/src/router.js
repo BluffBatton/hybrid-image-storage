@@ -14,6 +14,10 @@ export function matchRoute(hash) {
   const path = !hash || hash === '#' || hash === '#/' ? '/overview' : hash.slice(1);
   const page = routes.find((item) => item.path === path);
   if (page) return page;
+  const audit = /^\/audit\?audit=([1-9][0-9]{0,77})$/.exec(path);
+  if (audit && BigInt(audit[1]) <= MAX_UINT256) {
+    return { ...routes.find((item) => item.path === '/audit'), path, auditId: audit[1] };
+  }
   const match = /^\/images\/([1-9][0-9]{0,77})(?:\?tab=(details|access|predictions|audit))?$/.exec(path);
   if (match && BigInt(match[1]) <= MAX_UINT256) {
     return {

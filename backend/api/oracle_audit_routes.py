@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from web3 import Web3
 
 from backend.api.auth import AuthenticatedPrincipal
@@ -101,7 +102,7 @@ def _extract_cid_from_report_uri(report_uri: str) -> str:
             status_code=409,
         )
     cid = uri.removeprefix("ipfs://").strip()
-    if "/" in cid or "\\" in cid or ".." in cid or not cid:
+    if not re.fullmatch(r"(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{8,127}|z[1-9A-HJ-NP-Za-km-z]{8,127})", cid):
         raise ImageApiError(
             "On-chain audit reportURI contains an invalid CID",
             code="invalid_report_uri",
@@ -114,7 +115,7 @@ def _fetch_and_verify_audit(
     *,
     audit_id: int,
     state: Any,
-) -> tuple[OnchainAuditRecordResponse, dict[str, Any], str]:
+) -> tuple[OnchainAuditRecordResponse, dict[str, Any], str, bytes]:
     """Fetch live AuditRecord from CacheAuditRegistry, download IPFS report, and verify SHA-256 + fields."""
     if not 0 < audit_id <= UINT256_MAX:
         raise ImageApiError("audit_id must be a positive uint256", code="invalid_audit_id", status_code=400)
@@ -227,7 +228,7 @@ def _fetch_and_verify_audit(
         report_uri=report_uri,
     )
     parsed_report["onchainImageId"] = str(audit_resp.image_id)
-    return audit_resp, parsed_report, computed_sha_hex
+    return audit_resp, parsed_report, computed_sha_hex, report_bytes
 
 
 def build_oracle_audit_router(
@@ -495,6 +496,7 @@ def build_oracle_audit_router(
         summary="Fetch on-chain AuditRecord and SHA-256-verified off-chain IPFS JSON report",
         response_model=AuditReportResponse,
         responses={
+            200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
             422: VALIDATION_ERROR_DOC,
             400: {"model": ErrorResponse, "description": "Invalid audit_id."},
             404: {"model": ErrorResponse, "description": "Audit record not found on-chain."},
@@ -504,9 +506,12 @@ def build_oracle_audit_router(
     )
     def api_get_audit_report(
         audit_id: int,
+        format: Literal["json", "raw"] = Query(default="json"),
         state: Any = Depends(get_app_state_dep),
-    ) -> AuditReportResponse:
-        audit_resp, parsed_report, computed_sha = _fetch_and_verify_audit(audit_id=audit_id, state=state)
+    ) -> AuditReportResponse | Response:
+        audit_resp, parsed_report, computed_sha, original_bytes = _fetch_and_verify_audit(audit_id=audit_id, state=state)
+        if format == "raw":
+            return Response(content=original_bytes, media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
         return AuditReportResponse(
             audit=audit_resp,
             report=parsed_report,
@@ -530,7 +535,7 @@ def build_oracle_audit_router(
         audit_id: int,
         state: Any = Depends(get_app_state_dep),
     ) -> VerifyAuditReportResponse:
-        audit_resp, _parsed_report, computed_sha = _fetch_and_verify_audit(audit_id=audit_id, state=state)
+        audit_resp, _parsed_report, computed_sha, _original_bytes = _fetch_and_verify_audit(audit_id=audit_id, state=state)
         return VerifyAuditReportResponse(
             audit_id=audit_resp.audit_id,
             verified=True,

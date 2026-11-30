@@ -171,8 +171,10 @@ test('LAB3-10C real browser forecasts, TreeSHAP, exact Oracle publication and mo
   await page.command('Page.navigate', { url: WEB + '/#/overview' });
   await page.text('Total Registered Images');
   await page.text('Download Source Breakdown');
-  await page.text('A deployment-scoped daily UTC series is unavailable');
   const cache = await json('/api/cache/analytics');
+  await page.text('Daily user downloads');
+  if (cache.daily_user_downloads?.length) await until(() => page.evaluate(
+    `Boolean(document.querySelector('[aria-label="Successful deliveries by UTC day"]'))`), 'UTC daily downloads chart');
   const kpi = (label) => page.evaluate(`Array.from(document.querySelectorAll('dt')).find(el => el.textContent === ${JSON.stringify(label)})?.nextElementSibling.textContent`);
   assert.equal(await kpi('Total Registered Images'), String(images.items.length));
   assert.equal(await kpi('Total User Downloads'), amount(cache.successful_user_requests));
