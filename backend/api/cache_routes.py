@@ -104,9 +104,7 @@ def _load_or_compute_verified_simulation(config: ApiConfig) -> dict[str, Any]:
             LOGGER.warning("Cached strategy_comparison.json invalid; recomputing: %s", type(exc).__name__)
 
     try:
-        return run_strategy_simulation(
-            test_predictions_csv=config.artifacts_dir / "test_predictions.csv",
-        )
+        return run_strategy_simulation(artifacts_dir=config.artifacts_dir)
     except Exception as exc:
         LOGGER.warning("Strategy simulation unavailable: %s", type(exc).__name__)
         raise ImageApiError(
