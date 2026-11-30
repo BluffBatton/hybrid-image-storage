@@ -8,6 +8,7 @@ const POLL_MS = 15_000;
 const eventTitles = {
   AccessPurchased: 'Access purchase', AccessGranted: 'Access granted', AccessRevoked: 'Access revoked',
   ImageStatusChanged: 'Image status changed', FundsWithdrawn: 'Sale funds withdrawn',
+  SaleChanged: 'Sale settings changed',
   AuditPublished: 'ML audit published', ModelVersionRegistered: 'Model version registered', OracleReplaced: 'Oracle replaced',
   Paused: 'Contract paused', Unpaused: 'Contract resumed',
 };
@@ -21,6 +22,7 @@ export function notificationDetails(event) {
     AccessPurchased: `${label}: access was purchased.`, AccessGranted: `${label}: access was granted.`,
     AccessRevoked: `${label}: access was revoked.`, ImageStatusChanged: `${label}: ${args.previousStatus ?? '?'} → ${args.newStatus ?? '?'}.`,
     FundsWithdrawn: 'Sale proceeds were withdrawn from AccessPayment.', AuditPublished: `Audit #${audit ?? '?'} was published for ${label.toLowerCase()}.`,
+    SaleChanged: `${label}: sale ${args.enabled === true ? 'enabled' : 'disabled'}.`,
     ModelVersionRegistered: 'A model version was registered in CacheAuditRegistry.', OracleReplaced: 'The active oracle was replaced.',
     Paused: `${event.contract_name} was paused.`, Unpaused: `${event.contract_name} resumed operation.`,
   };

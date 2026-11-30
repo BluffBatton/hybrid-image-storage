@@ -16,17 +16,22 @@ export function matchesDeployment(response, deployment) {
   return chainId(response.chain_id) === deployment.chainId && response.deployment_id === deployment.id;
 }
 
-export async function loadCatalog(api, { deployment, address, owner, signal }) {
+export async function loadCatalog(api, { deployment, address, owner, signal, onOwnerStats }) {
   const images = new Map();
   let offset = 0;
   for (;;) {
     const query = new URLSearchParams({ limit: String(API_PAGE_SIZE), offset: String(offset) });
     if (owner) query.set('owner', owner);
+    if (!offset && onOwnerStats) query.set('include_owner_stats', 'true');
     const response = await api(`/api/images?${query}`, { authenticated: Boolean(address), signal });
     signal?.throwIfAborted();
     if (!matchesDeployment(response, deployment) || response.offset !== offset ||
         response.limit !== API_PAGE_SIZE || response.items.length > API_PAGE_SIZE) {
       throw new Error('The catalog changed deployment. Refresh and try again.');
+    }
+    if (!offset && onOwnerStats) {
+      const count = response.owner_successful_downloads;
+      onOwnerStats(typeof count === 'string' && /^\d+$/.test(count) ? count : null);
     }
     for (const image of response.items) {
       if (!owner || sameAddress(owner, image.owner)) images.set(image.image_id, image);

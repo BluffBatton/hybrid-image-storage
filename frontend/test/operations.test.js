@@ -6,6 +6,15 @@ import { notificationClient, notificationDetails, notificationPolling } from '..
 import { cacheExport, cachePlanRequest, cacheTelemetry, planFields, strategyRows } from '../src/pages/cache.js';
 import { matchRoute } from '../src/router.js';
 
+test('indexed sale changes retain exact image IDs and describe the ABI boolean', () => {
+  const image_id = (2n ** 200n).toString();
+  for (const enabled of [true, false]) {
+    const entry = notificationDetails({ event_name: 'SaleChanged', image_id, payload: { args: { enabled } } });
+    assert.deepEqual(entry, { title: 'Sale settings changed', description: `Image #${image_id}: sale ${enabled ? 'enabled' : 'disabled'}.`,
+      href: `#/images/${image_id}` });
+  }
+});
+
 test('runtime ratios use separate RAM and delivery counters; zero RAM lookups are explicit', () => {
   const ram_cache = { hits: 1, misses: 3, hit_rate: 0.25, used_bytes: 60, capacity_bytes: 100,
     reserved_bytes: 10, available_bytes: 30, entry_count: 2, evictions: 1, capacity_violations: 0 };

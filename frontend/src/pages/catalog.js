@@ -148,7 +148,7 @@ export function mountCatalog(container, state, ownerOnly = false) {
   const grantsTab = actionButton('Access Rights');
   tabs.append(imagesTab, grantsTab);
   const owned = metric('My Images');
-  const downloads = metric('Total Downloads of My Images', 'Per-owner download totals are unavailable.');
+  const downloads = metric('Total Downloads of My Images', 'Successful server deliveries of all your images, regardless of whether the file was saved locally.');
   const balance = metric('Withdrawable Balance');
   const grants = metric('Active Access Grants');
   downloads.value.textContent = 'Unavailable';
@@ -266,10 +266,12 @@ export function mountCatalog(container, state, ownerOnly = false) {
     if (busy || signal.aborted) return;
     busy = true;
     refresh.disabled = true;
+    if (ownerOnly) downloads.value.textContent = 'Loading…';
     listingError = null;
     render();
     try {
-      images = await loadCatalog(api, { ...context, owner: ownerOnly ? address : null });
+      images = await loadCatalog(api, { ...context, owner: ownerOnly ? address : null,
+        onOwnerStats: ownerOnly ? (count) => { downloads.value.textContent = count ?? 'Unavailable'; } : undefined });
       if (ownerOnly) {
         owned.value.textContent = String(images.length);
         rights = null;
@@ -286,6 +288,7 @@ export function mountCatalog(container, state, ownerOnly = false) {
         grants.value.textContent = rightsError ? 'Unavailable' : String(rights.filter((right) => right.active).length);
       }
     } catch (error) {
+      if (ownerOnly) downloads.value.textContent = 'Unavailable';
       listingError = error?.name === 'ApiError' ? error.message : actionMessage(error);
     } finally {
       busy = false;

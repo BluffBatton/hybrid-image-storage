@@ -67,7 +67,7 @@ SOURCES: tuple[_Source, ...] = (
     _Source(
         "access_payment",
         "AccessPayment",
-        ("AccessPurchased", "AccessGranted", "AccessRevoked", "FundsWithdrawn", "Paused", "Unpaused"),
+        ("AccessPurchased", "AccessGranted", "AccessRevoked", "FundsWithdrawn", "SaleChanged", "Paused", "Unpaused"),
     ),
     _Source(
         "cache_audit_registry",
@@ -223,6 +223,7 @@ class EventIndexer:
         valid.sort(key=lambda lg: (int(lg["blockNumber"]), int(lg["transactionIndex"]), int(lg["logIndex"])))
 
         rows: list[dict[str, Any]] = []
+        sale_owners: dict[int, str] = {}
         for log in valid:
             event_name = topics["0x" + bytes(log["topics"][0]).hex()]
             decoded = contract.events[event_name]().process_log(log)
@@ -230,7 +231,16 @@ class EventIndexer:
             payload = {"args": serialize_event_args(event_name, args)}
             image_raw = args.get("imageId")
             audit_raw = args.get("auditId")
-            for recipient in resolve_recipients(event_name, args, operators):
+            if event_name == "SaleChanged":
+                image_id = int(args["imageId"])
+                if image_id not in sale_owners:
+                    # Ownership is fixed at registration in the deployed ImageRegistry.
+                    owner = self._ctx.image_registry.functions.ownerOf(image_id).call()
+                    sale_owners[image_id] = Web3.to_checksum_address(owner).lower()
+                recipients = [sale_owners[image_id]]
+            else:
+                recipients = resolve_recipients(event_name, args, operators)
+            for recipient in recipients:
                 rows.append(
                     {
                         "recipient_address": recipient,

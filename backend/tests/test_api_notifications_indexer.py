@@ -171,6 +171,7 @@ class FakeChain:
     def __init__(self) -> None:
         self.logs: list[dict[str, Any]] = []
         self.foreign_logs: list[dict[str, Any]] = []
+        self.owners: dict[int, str] = {}
         self.block_number = 0
         self.fail_next_get_logs = 0
         self.latency = 0.0
@@ -206,7 +207,7 @@ def _make_ctx(chain: FakeChain, active_oracle: str, admin: str) -> SimpleNamespa
     return SimpleNamespace(
         w3=chain,
         chain_id=LOCAL_CHAIN_ID,
-        image_registry=_contract("ImageRegistry"),
+        image_registry=_contract("ImageRegistry", SimpleNamespace(ownerOf=lambda image_id: _Call(chain.owners[image_id]))),
         access_payment=_contract("AccessPayment"),
         cache_audit_registry=_contract("CacheAuditRegistry", _AuditFunctions(active_oracle, admin)),
         accounts={"admin": admin},
@@ -271,6 +272,25 @@ def _all_notifications(db_url: str, wallet: str, deployment_id: str = DEP_A) -> 
         return list_notifications(
             conn, chain_id=LOCAL_CHAIN_ID, deployment_id=deployment_id, recipient_address=wallet.lower(), limit=200
         )
+
+
+def test_sale_notification_uses_registry_owner_and_preserves_checkpoints(clean_db: str, tmp_path: Path) -> None:
+    wallets, chain, ctx, config, indexer = _fixture_world(clean_db, tmp_path)
+    chain.owners[77] = wallets.owner.address
+    chain.block_number = 2
+    indexer.sync_once()
+    older = make_log("AccessPayment", "SaleChanged", {"imageId": 77, "priceWei": 0, "enabled": False}, block=1)
+    sale = make_log("AccessPayment", "SaleChanged", {"imageId": 77, "priceWei": 10**18, "enabled": True}, block=3)
+    chain.logs.extend([older, sale, sale])
+    chain.block_number = 3
+    restarted = EventIndexer(config=config, scope=_scope(DEP_A), deployment_ctx=ctx)
+    assert restarted.sync_once()["created"] == 1
+    [event] = _all_notifications(clean_db, wallets.owner.address)
+    assert event["event_name"] == "SaleChanged" and event["payload_json"]["args"]["priceWei"] == str(10**18)
+    assert event["block_number"] == 3
+    assert not _all_notifications(clean_db, wallets.buyer.address)
+    assert not _all_notifications(clean_db, wallets.owner.address, DEP_B)
+    assert indexer.sync_once()["created"] == 0
 
 
 def _count_rows(db_url: str) -> int:

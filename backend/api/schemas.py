@@ -221,6 +221,9 @@ class ImageListResponse(BaseModel):
     offset: int = Field(..., ge=0)
     chain_id: int
     deployment_id: str
+    owner_successful_downloads: JsonIdentifier | None = Field(
+        default=None, ge=0, description="Successful deliveries of all images owned by the authenticated wallet, if requested."
+    )
 
 
 class PrepareUploadResponse(BaseModel):

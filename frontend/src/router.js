@@ -2,10 +2,10 @@ export const routes = [
   { path: '/overview', label: 'Overview', icon: 'layout-dashboard' },
   { path: '/library', label: 'Image Library', icon: 'images' },
   { path: '/my-images', label: 'My Images', icon: 'folder-lock' },
-  { path: '/predictions', label: 'ML Predictions', icon: 'chart-no-axes-combined', detail: 'Demand forecasts and their SHAP explanations will appear here.' },
-  { path: '/cache', label: 'Cache Analytics', icon: 'layers', detail: 'RAM cache telemetry and simulation results will appear here.' },
-  { path: '/audit', label: 'Blockchain Audit', icon: 'shield-check', detail: 'On-chain audit history and report verification will appear here.' },
-  { path: '/models', label: 'Model Comparison', icon: 'chart-column', detail: 'Model evaluation results will appear here.' },
+  { path: '/predictions', label: 'ML Predictions', icon: 'chart-no-axes-combined' },
+  { path: '/cache', label: 'Cache Analytics', icon: 'layers' },
+  { path: '/audit', label: 'Blockchain Audit', icon: 'shield-check' },
+  { path: '/models', label: 'Model Comparison', icon: 'chart-column' },
 ];
 
 const MAX_UINT256 = (1n << 256n) - 1n;

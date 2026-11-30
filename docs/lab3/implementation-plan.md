@@ -163,15 +163,15 @@
 ---
 
 ### Етап 12 (`LAB3-11`). Додаткові завдання (`OPT-4` та `OPT-5`)
-- **Мета:** завершити й наскрізно інтегрувати обидва обрані додаткові завдання:
+- **Мета:** прийняти вже реалізовані обрані додаткові завдання за наявними інтеграційними доказами:
   - **`OPT-4`:** індивідуальні пояснення SHAP для кожного окремого прогнозу безпосередньо на екранах `ML Predictions` та `Image Details → Predictions` (горизонтальна діаграма позитивних/негативних внесків 5 ознак + `base_value` + текстове пояснення);
   - **`OPT-5`:** повний цикл сповіщень за подіями контрактів (`ImageRegistry`, `AccessPayment`, `CacheAuditRegistry`) у PostgreSQL + дзвіночок із бейджем непрочитаних, фільтром і кнопкою `Mark all as read` у хедері UI.
-- **Файли:** `frontend/src/components/shapChart.js`, `frontend/src/components/notificationsDrawer.js`, `oracle/event_indexer.py` (фінальна маршрутизація подій за ролями), `backend/tests/test_opt4_opt5.py`.
+- **Файли реалізації:** `frontend/src/ml-ui.js`, `frontend/src/pages/predictions.js`, `frontend/src/notifications.js`, `backend/api/event_indexer.py`, `backend/api/notifications_routes.py`.
 - **Інструменти та залежності:** уже встановлені залежності попередніх етапів (жодних сторонніх SMTP/Telegram токенів).
 - **Залежності від етапів:** Етапи 8, 10, 11.
 - **Складність:** Середня.
 - **Ризики:** дублювання сповіщень при рестарті індексатора (пом’якшення через `UNIQUE (tx_hash, log_index, recipient_address)` + `chain_sync_state`); похибка візуалізації дуже малих SHAP-значень для нульового попиту.
-- **Тестування / перевірка:** `pytest backend/tests/test_opt4_opt5.py` (точність SHAP-декомпозиції + ідемпотентність подій після рестарту індексатора + API `read/read-all`) + візуальна перевірка в браузері.
+- **Тестування / перевірка:** `ml.test.js`, `operations.test.js`, `test_api_notifications_indexer.py`, `live-ml.test.js` і `live-operations.test.js`. Звірити SHAP-декомпозицію, одержувачів, повторне індексування та `read/read-all`.
 - **Критерії завершення:** обидва додаткові завдання працюють у браузері на реальних подіях і прогнозах та підтверджені тестами.
 - **Виконавець:** **Antigravity** (інтеграція UI + backend); **Codex** (ізольовані інтеграційні тести `OPT-4` і `OPT-5` у `backend/tests/test_opt4_opt5.py`).
 

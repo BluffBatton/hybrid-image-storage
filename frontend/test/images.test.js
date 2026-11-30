@@ -301,3 +301,22 @@ test('access rights use actual chain order, preserve uint256 and reflect revoke 
   assert.deepEqual(applyAccessEvents(events), [{ imageId: MAX_IMAGE_ID, address, purchased: true }]);
 });
 
+test('owner stats are requested once and preserve zero and unavailable values separately', async () => {
+  const address = '0x' + '12'.repeat(20);
+  const deployment = { id: 'scope', chainId: '31337' };
+  const stats = [];
+  const calls = [];
+  const signal = new AbortController().signal;
+  await loadCatalog(async (path, options) => {
+    const query = new URLSearchParams(path.split('?')[1]);
+    calls.push(query.get('include_owner_stats'));
+    assert.equal(options.authenticated, true);
+    const offset = Number(query.get('offset'));
+    return { chain_id: 31337, deployment_id: 'scope', offset, limit: 25, owner_successful_downloads: '0',
+      items: offset === 0 ? Array.from({ length: 25 }, (_, i) => ({ owner: address, image_id: String(i + 1) })) : [] };
+  }, { deployment, address, owner: address, signal, onOwnerStats: (value) => stats.push(value) });
+  await loadCatalog(async () => ({ chain_id: 31337, deployment_id: 'scope', offset: 0, limit: 25, items: [], owner_successful_downloads: null }),
+    { deployment, address, owner: address, signal, onOwnerStats: (value) => stats.push(value) });
+  assert.deepEqual(calls, ['true', null]);
+  assert.deepEqual(stats, ['0', null]);
+});

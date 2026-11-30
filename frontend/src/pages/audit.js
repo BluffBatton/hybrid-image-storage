@@ -57,7 +57,10 @@ function reportControls(record, container, { api, ledger, context }, signal) {
         dataGrid([['On-chain Report SHA-256', element('code', '', verification.onchain)],
           ['Computed SHA-256', element('code', '', verification.computed)]]));
     } catch (error) {
-      if (!signal.aborted) result.replaceChildren(imageNotice(mlError(error, 'Report verification is unavailable. Check RPC and IPFS connectivity.'), 'error'));
+      if (!signal.aborted) {
+        const unavailable = 'Report verification is unavailable. Check RPC and IPFS connectivity.';
+        result.replaceChildren(imageNotice(error.status === 503 ? unavailable : mlError(error, unavailable), 'error'));
+      }
     } finally {
       ipfs.disabled = !validUri.test(record.reportURI);
       picker.disabled = false;

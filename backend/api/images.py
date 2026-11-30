@@ -1317,11 +1317,12 @@ def build_images_router(
         "",
         summary="List image metadata catalog in the active deployment scope",
         response_model=ImageListResponse,
+        response_model_exclude_unset=True,
         openapi_extra={"security": [{}]},
         responses={
             422: VALIDATION_ERROR_DOC,
             400: {"model": ErrorResponse, "description": "Invalid owner address filter."},
-            401: {"model": ErrorResponse, "description": "Invalid Bearer token when Authorization header is provided."},
+            401: {"model": ErrorResponse, "description": "Invalid Bearer token or missing session for owner statistics."},
             503: {"model": ErrorResponse, "description": "Database or Blockchain RPC unavailable."},
         },
     )
@@ -1329,10 +1330,14 @@ def build_images_router(
         owner: str | None = Query(default=None, description="Optional 0x Ethereum owner address filter."),
         limit: int = Query(default=50, ge=1, le=200),
         offset: int = Query(default=0, ge=0, le=JS_SAFE_INTEGER),
+        include_owner_stats: bool = Query(default=False, description="Include the authenticated wallet's successful delivery count."),
         principal: AuthenticatedPrincipal | None = Depends(get_optional_principal_dep),
         state: Any = Depends(get_app_state_dep),
     ) -> ImageListResponse:
         config: ApiConfig = state.config
+        viewer = principal.session.wallet_address if principal is not None else None
+        if include_owner_stats and viewer is None:
+            raise ImageApiError("Sign in to read your delivery totals", code="auth_required", status_code=401)
         owner_filter: str | None = None
         if owner is not None and owner.strip():
             try:
@@ -1340,6 +1345,7 @@ def build_images_router(
             except QueryValidationError as exc:
                 raise ImageApiError("Invalid owner wallet address filter", code="invalid_address", status_code=400) from exc
 
+        owner_stats: dict[str, int | None] = {}
         try:
             with get_connection(config.database_url) as conn:
                 rows = list_images(
@@ -1351,6 +1357,25 @@ def build_images_router(
                     limit=limit,
                     offset=offset,
                 )
+                if include_owner_stats:
+                    try:
+                        # Registration verifies the on-chain owner. ImageRegistry has no ownership transfer.
+                        with conn.transaction(), conn.cursor() as cursor:
+                            cursor.execute(
+                                """
+                                SELECT COUNT(*) AS deliveries
+                                FROM images AS i
+                                JOIN access_log AS a USING (chain_id, deployment_id, registry_address, image_id)
+                                WHERE i.chain_id = %s AND i.deployment_id = %s AND i.registry_address = %s
+                                  AND i.owner_address = %s AND a.request_type = 'user' AND a.status = 'success'
+                                """,
+                                (config.expected_chain_id, config.deployment_id, config.expected_image_registry,
+                                 normalize_eth_address(viewer, "viewer")),
+                            )
+                            owner_stats["owner_successful_downloads"] = int(cursor.fetchone()["deliveries"])
+                    except psycopg.Error as exc:
+                        LOGGER.warning("Owner delivery statistics unavailable: %s", type(exc).__name__)
+                        owner_stats["owner_successful_downloads"] = None
         except Exception as exc:
             LOGGER.warning("Database error listing images: %s", type(exc).__name__)
             raise ImageApiError(
@@ -1359,7 +1384,6 @@ def build_images_router(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             ) from exc
 
-        viewer = principal.session.wallet_address if principal is not None else None
         items = [
             build_image_metadata_response(image_row=row, state=state, viewer_wallet=viewer)
             for row in rows
@@ -1371,6 +1395,7 @@ def build_images_router(
             offset=offset,
             chain_id=config.expected_chain_id,
             deployment_id=config.deployment_id,
+            **owner_stats,
         )
 
     @router.post(

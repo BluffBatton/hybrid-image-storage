@@ -1046,6 +1046,61 @@ def test_concurrent_confirm_crash_recovery_and_ttl_recovery_without_key_loss(
 # ---------------------------------------------------------------------------
 
 
+def test_owner_delivery_totals_scope_and_pagination(clean_db, manifest_file, tmp_path, verified_forecaster, monkeypatch):
+    from contextlib import contextmanager
+
+    import psycopg
+
+    import backend.api.images as image_routes
+    from backend.db import record_access_log
+
+    owner, other, empty = (Account.create() for _ in range(3))
+    main = _make_config(db_url=clean_db, manifest_file=manifest_file, tmp_path=tmp_path, deployment_id=DEP_MAIN)
+    foreign = _make_config(db_url=clean_db, manifest_file=manifest_file, tmp_path=tmp_path, deployment_id=DEP_OTHER)
+    chain = _FakeChainState()
+    ipfs = _InMemoryIpfs()
+    raw = _make_pillow_image_bytes("PNG", width=24, height=16, color=(15, 160, 220))
+    with TestClient(_build_test_app(main, verified_forecaster, chain, ipfs)) as client, TestClient(
+        _build_test_app(foreign, verified_forecaster, chain, ipfs)
+    ) as foreign_client:
+        def upload(client, config, wallet):
+            return _upload_and_confirm_helper(client, owner_acct=wallet, cfg=config, chain_state=chain,
+                                              raw_bytes=raw, title="Delivery fixture")["image_id"]
+
+        first, second = (upload(client, main, owner) for _ in range(2))
+        other_image = upload(client, main, other)
+        foreign_image = upload(foreign_client, foreign, owner)
+        with get_connection(clean_db) as conn:
+            for config, image, kind, outcome, source in [
+                (main, first, "user", "success", "ipfs"), (main, second, "user", "success", "ram_cache"),
+                (main, first, "user", "denied", "none"), (main, second, "user", "error", "none"),
+                (main, second, "prefetch", "success", "ipfs"), (main, other_image, "user", "success", "ipfs"),
+                (foreign, foreign_image, "user", "success", "ipfs"),
+            ]:
+                record_access_log(conn, chain_id=config.expected_chain_id, deployment_id=config.deployment_id,
+                                  registry_address=config.expected_image_registry, image_id=image, request_type=kind,
+                                  status=outcome, source=source, duration_ms=0, bytes_served=1 if outcome == "success" else 0)
+
+        assert "owner_successful_downloads" not in client.get("/api/images").json()
+        assert client.get("/api/images?include_owner_stats=true").status_code == 401
+        url = "/api/images?include_owner_stats=true&limit=1&offset=1"
+        owner_header = _auth_header(owner.address, main)
+        result = client.get(url, headers=owner_header).json()
+        assert len(result["items"]) == 1 and result["owner_successful_downloads"] == "2"
+        assert client.get(url + "&owner=" + other.address, headers=owner_header).json()["owner_successful_downloads"] == "2"
+        assert client.get(url, headers=_auth_header(empty.address, main)).json()["owner_successful_downloads"] == "0"
+        assert client.get(url, headers=_auth_header(other.address, main)).json()["owner_successful_downloads"] == "1"
+        assert foreign_client.get(url, headers=_auth_header(owner.address, foreign)).json()["owner_successful_downloads"] == "1"
+
+        @contextmanager
+        def unavailable(_):
+            raise psycopg.OperationalError("database unavailable")
+            yield
+
+        monkeypatch.setattr(image_routes, "get_connection", unavailable)
+        assert client.get(url, headers=owner_header).status_code == 503
+
+
 def test_catalog_isolation_download_cache_hit_revocation_cold_fallback_integrity_and_logging(
     clean_db: str, manifest_file: Path, tmp_path: Path, verified_forecaster
 ) -> None:

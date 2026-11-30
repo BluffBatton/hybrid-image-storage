@@ -12,7 +12,7 @@ import { connectBrowser, until } from './live-browser.js';
 const API = 'http://127.0.0.1:8111';
 const WEB = 'http://127.0.0.1:5181';
 const RPC = 'http://127.0.0.1:8556';
-const DEPLOYMENT = 'localhost-frontend-lab3-10c';
+const DEPLOYMENT = process.env.LAB3_10C_DEPLOYMENT ?? 'localhost-frontend-lab3-10c';
 const programFiles = process.env['ProgramFiles(x86)'];
 const browserPath = process.env.LAB3_BROWSER_EXECUTABLE ??
   (programFiles ? join(programFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe') : 'msedge');
