@@ -30,6 +30,7 @@ ml/artifacts/
 data_local/
 
 # Editors and operating systems
+.vscode/settings.json
 .idea/
 .DS_Store
 Thumbs.db
