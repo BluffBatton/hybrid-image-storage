@@ -112,7 +112,7 @@
 
 ### Етап 8 (`LAB3-07`). Oracle Service
 - **Мета:** реалізувати request-driven сервіс-оракул із PostgreSQL (`oracle_jobs`, без Celery/Redis/RabbitMQ/Kafka), який викликає `ml/inference.py`, зберігає незмінні байти вхідних даних і звіту до публікації, пінить звіт в IPFS, зберігає локально підписані `(tx_hash, tx_nonce, status='submitted')` **до** виклику `send_raw_transaction`, публікує результат і **32-байтний SHA-256 фактичного файлу моделі** (`bytes32 modelVersion`) через існуючий `CacheAuditRegistry.publishAudit` (реєструючи нову модель у контракті саме при першій публікації) із обмеженим retry, ідемпотентністю, перевіркою `getAuditId(reportHash)`, `get_transaction_receipt(tx_hash)` та `eth_getTransactionByHash(tx_hash)` перед повторною відправкою (щоб не дублювати pending-транзакцію з новим nonce); зберегти `oracle/mock_oracle.py` та його 8 тестів без змін.
-- **Файли:** `oracle/service.py`, `oracle/tests/test_oracle_service.py`. *(Мінімальний `oracle/event_indexer.py` винесено на Етап 12 виключно для `OPT-5`.)*
+- **Файли:** `oracle/service.py`, `oracle/tests/test_oracle_service.py`. Індексатор для `OPT-5` реалізовано окремо на `LAB3-09D` у `backend/api/event_indexer.py`.
 - **Інструменти та залежності:** `web3.py 8.0.0`, `backend/blockchain_client.py`, `backend/ipfs_client.py`, `ml/inference.py`, `backend/db/`.
 - **Залежності від етапів:** Етапи 6 та 7.
 - **Складність:** Висока.
@@ -170,10 +170,10 @@
 - **Інструменти та залежності:** уже встановлені залежності попередніх етапів (жодних сторонніх SMTP/Telegram токенів).
 - **Залежності від етапів:** Етапи 8, 10, 11.
 - **Складність:** Середня.
-- **Ризики:** дублювання сповіщень при рестарті індексатора (пом’якшення через `UNIQUE (tx_hash, log_index, recipient_address)` + `chain_sync_state`); похибка візуалізації дуже малих SHAP-значень для нульового попиту.
+- **Ризики:** дублювання при перезапуску індексатора (обмеження унікальності за мережею, розгортанням, контрактом, транзакцією, індексом логу та одержувачем; відновлення з `chain_sync_state`), округлення дуже малих внесків SHAP (експоненційний запис у UI).
 - **Тестування / перевірка:** `ml.test.js`, `operations.test.js`, `test_api_notifications_indexer.py`, `live-ml.test.js` і `live-operations.test.js`. Звірити SHAP-декомпозицію, одержувачів, повторне індексування та `read/read-all`.
 - **Критерії завершення:** обидва додаткові завдання працюють у браузері на реальних подіях і прогнозах та підтверджені тестами.
-- **Виконавець:** **Antigravity** (інтеграція UI + backend); **Codex** (ізольовані інтеграційні тести `OPT-4` і `OPT-5` у `backend/tests/test_opt4_opt5.py`).
+- **Виконавець:** **Antigravity** (інтеграція UI + backend); **Codex** (приймання на основі наявних тестів і браузерних доказів). **Стан:** `LAB3-11` прийнято. [Матриця приймання](requirements-checklist.md#приймання-opt-4-та-opt-5-lab3-11).
 
 ---
 
