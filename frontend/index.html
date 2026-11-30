@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#09090B">
+    <meta name="description" content="Wallet access and service status for Hybrid Storage.">
+    <title>Hybrid Storage</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Workspace sidebar">
+        <a class="brand" href="#/overview" aria-label="Hybrid Storage overview">
+          <span class="brand-icon" data-icon="layers"></span>
+          <span>Hybrid Storage</span>
+        </a>
+        <nav id="navigation" class="navigation" aria-label="Primary navigation"></nav>
+        <section class="sidebar-footer" aria-label="Service status summary">
+          <a class="sidebar-status" href="#/overview" aria-label="System status">
+            <span id="sidebar-dot" class="status-dot" data-state="loading"></span>
+            <span><span class="sidebar-status-label">System status</span><span id="sidebar-health" class="sidebar-status-caption">Checking services…</span></span>
+          </a>
+        </section>
+      </aside>
+      <div class="workspace">
+        <header class="topbar">
+          <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="active-page">Overview</strong></div>
+          <div class="topbar-actions">
+            <span class="network" id="network" title="Expected backend network">
+              <span id="network-dot" class="status-dot" data-state="loading"></span>
+              <span id="network-label">Network unknown</span>
+            </span>
+            <button class="icon-button notification-slot" type="button" disabled aria-label="Notifications, coming later" title="Notifications are not available yet">
+              <span data-icon="bell"></span>
+            </button>
+            <span class="topbar-divider" aria-hidden="true"></span>
+            <button class="button primary" id="connect-wallet" type="button"><span data-icon="wallet"></span><span id="connect-label">Connect Wallet</span></button>
+            <button class="button primary" id="sign-in" type="button" hidden><span data-icon="wallet"></span><span id="sign-in-label">Sign In with Wallet</span></button>
+            <details class="profile" id="profile" hidden>
+              <summary class="button secondary"><span data-icon="wallet"></span><span class="mono" id="profile-short"></span><span data-icon="chevron-down"></span></summary>
+              <section class="profile-menu" aria-label="Wallet profile">
+                <span class="profile-caption">Connected wallet</span>
+                <code id="profile-address"></code>
+                <div id="profile-roles" class="roles"></div>
+                <button class="button disconnect" id="disconnect-wallet" type="button"><span data-icon="log-out"></span>Disconnect</button>
+              </section>
+            </details>
+          </div>
+        </header>
+        <main id="main-content" class="main" tabindex="-1">
+          <div id="network-warning" class="banner" hidden>
+            <span data-icon="circle-alert"></span>
+            <div><strong>Wrong Network</strong><p id="network-warning-text"></p></div>
+            <button id="switch-network" class="button secondary" type="button">Switch Network</button>
+          </div>
+          <div id="wallet-message" class="banner" role="status" hidden>
+            <span data-icon="circle-alert"></span><p id="wallet-message-text"></p>
+          </div>
+          <div id="page"></div>
+        </main>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

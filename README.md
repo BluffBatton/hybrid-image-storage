@@ -251,6 +251,10 @@ docker ps --filter "name=hybrid-storage-postgres"
 .\.venv\Scripts\python.exe scripts/run_lab3_09d_live_e2e.py --port 8000
 ```
 
+## Основа браузерного інтерфейсу (`LAB3-10A`)
+
+Vite запускає `Hybrid Storage` на [http://127.0.0.1:5173/](http://127.0.0.1:5173/). Overview відображає фактичний стан FastAPI та активне розгортання. Підключення гаманця, вхід EIP-191 і Bearer-сесія реалізовані. Інші розділи мають позначені навігаційні заглушки. Команди запуску і ручна перевірка MetaMask наведені в [інструкції frontend](frontend/README.md).
+
 ## Розгортання та верифікація в Ethereum Sepolia
 
 > **Статус:** усі три контракти розгорнуто в Ethereum Sepolia (`chainId = 11155111`), код верифіковано на Sepolia Etherscan (`Solidity v0.8.38+commit.1835d247`, `evmVersion: cancun`, `optimizer: 200`), виконано `seed`, повний 17-кроковий `demo` та аварійний сценарій `pause → replaceOracle → unpause → restoreOracle`. Детальний перелік транзакцій наведено у `docs/lab2/sepolia-deployment.md`, публічний маніфест — у `contracts/deployments/sepolia.json`.
