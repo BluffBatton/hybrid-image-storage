@@ -93,6 +93,32 @@ npm.cmd --prefix frontend ci
 6. У картці відкрийте `Access`, укажіть ціну, увімкніть `Enable sale` і натисніть `Set Sale`. Перемкніться на другий тестовий гаманець та виконайте новий вхід. На сторінці зображення перевірте `Locked`, підтвердьте `Purchase Access` і дочекайтеся `Accessible`.
 7. Натисніть `Download & Verify SHA-256` і перевірте `MATCH` та джерело видачі. Оберіть збережений файл і його копію зі зміненим байтом у `Verify Local File`. Поверніться до власника, відкличте доступ, перевірте відмову покупцеві. На сторінці `My Images` виконайте `Withdraw ETH`. У `Image Details → Access` перевірте `Suspend Image` і `Activate Image`.
 
+## Ручна перевірка MetaMask на Compose
+
+Відкрийте Hybrid Storage на `http://127.0.0.1:5190`. Swagger доступний на `http://127.0.0.1:8120/docs`. В окремому профілі браузера встановіть [офіційне розширення MetaMask](https://metamask.com/download), створіть новий локальний гаманець і додайте мережу **Hardhat Local** з RPC `http://127.0.0.1:8560`, chain ID **31337** та символом **ETH**. Використовуйте лише локальні тестові ETH. Адреси із чинного маніфесту можна отримати командою `docker compose --env-file .env.lab3-compose cp deploy:/deployment/local-deployment.json deployment-local.json`. Зберігайте копію поза Git.
+
+| Початкова роль локального розгортання | Публічна адреса |
+|---|---|
+| Oracle / Operator | `0x90F79bf6EB2c4f870365E785982E1f101E93b906` |
+| Власник seed-зображення | `0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65` |
+| Покупець автоматичної перевірки | `0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc` |
+
+Для ручного проходження створіть два власні тестові акаунти в MetaMask. Перший стане Owner після реєстрації зображення, другий виконуватиме дії User. За потреби додайте окрему публічну адресу оператора до `OPERATOR_ADDRESSES` у файлі конфігурації та відновіть API командою `docker compose --env-file .env.lab3-compose up -d --wait`. Це надає UI-роль. Підписантом аудиту залишається вбудований локальний оракул.
+
+Щоб поповнити нову адресу, виконайте локальну транзакцію з першого розблокованого тестового акаунта Hardhat. Замініть `ADDRESS` публічною адресою нового акаунта й повторіть для другого.
+
+```sh
+docker compose --env-file .env.lab3-compose exec -T hardhat node -e 'const rpc=async(method,params=[])=>{const r=await fetch("http://127.0.0.1:8545",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});const j=await r.json();if(j.error)throw Error(j.error.message);return j.result};(async()=>{const to=process.argv[1];if(!/^0x[0-9a-f]{40}$/i.test(to)||await rpc("eth_chainId")!=="0x7a69")throw Error("Expected a public address and Hardhat Local");const [from]=await rpc("eth_accounts");console.log(await rpc("eth_sendTransaction",[{from,to,value:"0xde0b6b3a7640000"}]))})().catch(e=>{console.error(e.message);process.exitCode=1})' ADDRESS
+```
+
+1. Натисніть **Connect Wallet**, потім **Sign In with Wallet**. Перевірте активну адресу й роль User.
+2. Відкрийте **Upload Image**, виберіть PNG або JPEG, підтвердьте реєстрацію в розширенні. Перевірте статус та своє зображення в **My Images**.
+3. Встановіть ціну через **Set Sale**. Перемкніться на другий акаунт і повторно виконайте **Sign In with Wallet**.
+4. Виконайте **Purchase Access**, погодьте транзакцію і натисніть **Download & Verify SHA-256**. Очікується **MATCH**.
+5. Відхиліть один запит підпису в розширенні та перевірте повідомлення. Перемкніть розширення на іншу локальну тестову мережу або тимчасово задайте мережу з іншим chain ID, перевірте блокування дій без підтвердження будь-яких транзакцій, поверніться до **Hardhat Local** і натисніть **Disconnect**.
+
+Ручна перевірка з реальним розширенням залишається відкритою. Автоматичні браузерні тести використовують EIP-1193 адаптер і локальні тестові акаунти.
+
 ## Перевірки
 
 ```powershell

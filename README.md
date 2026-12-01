@@ -255,6 +255,62 @@ docker ps --filter "name=hybrid-storage-postgres"
 
 Vite запускає `Hybrid Storage` за адресою [http://127.0.0.1:5173/](http://127.0.0.1:5173/). Вісім екранів використовують фактичні дані API та блокчейну. Інтерфейс підтримує вхід EIP-191, реєстрацію й купівлю, перевірку SHA-256, прогнози TreeSHAP, аналітику кешу, аудит і сповіщення. Інструкції запуску, тестового стенда та ручної перевірки MetaMask наведені в [інструкції frontend](frontend/README.md).
 
+## Запуск ЛР №3 у Docker Compose
+
+Потрібні Docker Engine з Compose v2.30+ (на Windows — Docker Desktop із Linux containers), Python 3.14 для підготовки конфігурації та ML-пакета, приблизно 5 ГБ вільного місця й доступ до реєстрів образів і залежностей під час першої збірки. Пакети Python і Node.js встановлюються всередині образів. Для ручної перевірки гаманця потрібен окремий профіль браузера з MetaMask.
+
+1. Клонуйте репозиторій і перейдіть на гілку `feature/lab3-ml`.
+2. Завантажте `lab3-ml-lgbm-11-v1.zip` з [версіонованого GitHub Release](https://github.com/BluffBatton/hybrid-image-storage/releases/tag/lab3-ml-lgbm-11-v1). Чистий клон не містить комплекту. Очікуваний SHA-256 — `a3702492554f0ae32a54369fba4d19dad11883772858945d002c976fcb437b1a`. Команда нижче перевіряє архів за [індексом пакета](ml/frozen_package.json), а потім перевіряє кожен файл перед розпакуванням. Якщо каталог `ml/artifacts/` уже існує, використайте `python -B -m scripts.lab3_artifacts verify-files ml/artifacts` або вкажіть новий шлях через `--directory` і `LAB3_ML_ARTIFACTS`.
+3. Згенеруйте окремий локальний файл конфігурації. Збережіть його для повторного запуску з тими самими томами PostgreSQL.
+
+```sh
+git clone --single-branch --branch feature/lab3-ml https://github.com/BluffBatton/hybrid-image-storage.git
+cd hybrid-image-storage
+mkdir runtime
+curl -fL -o runtime/lab3-ml-lgbm-11-v1.zip https://github.com/BluffBatton/hybrid-image-storage/releases/download/lab3-ml-lgbm-11-v1/lab3-ml-lgbm-11-v1.zip
+python -B -m scripts.lab3_artifacts unpack runtime/lab3-ml-lgbm-11-v1.zip
+python -B -m scripts.setup_lab3 --env-file .env.lab3-compose
+docker compose --env-file .env.lab3-compose up --build
+```
+
+Для фонового запуску додайте `-d --wait`. `docker compose --env-file .env.lab3-compose ps -a` має показати п’ять healthy сервісів і два одноразові процеси з кодом 0. `deploy` готує перевірений публічний маніфест контрактів. Після перевірки PostgreSQL, Kubo, Hardhat і заморожених артефактів запускається FastAPI з одним воркером. У ньому працюють RAMCache, Event Indexer та OracleService. `seed` проходить звичайний upload/confirm, створює один синтетичний приклад і публікує його аудит для реєстрації SHA-256 `lgbm_11`. Для окремої браузерної перевірки створіть інший Compose-проєкт з опцією `setup_lab3 --empty`.
+
+У Windows PowerShell для завантаження використайте `curl.exe` з тими самими аргументами.
+
+| Компонент | Адреса |
+|---|---|
+| Hybrid Storage | http://127.0.0.1:5190 |
+| Swagger UI | http://127.0.0.1:8120/docs |
+| Readiness API | http://127.0.0.1:8120/api/health |
+| Hardhat Local, chain ID 31337 | http://127.0.0.1:8560 |
+
+Порти прив’язані до loopback. PostgreSQL і адміністративний API Kubo доступні лише в мережі стандартного Compose-проєкту. Окремий тестовий override додає loopback-порти. Kubo працює offline. Для окремих копій задайте інший project name через `-p`, а `LAB3_WEB_PORT`, `LAB3_API_PORT` і `LAB3_RPC_PORT` вкажіть у локальному файлі конфігурації. Вони визначають адреси в браузері й CORS одночасно. Після зміни портів перебудуйте frontend.
+
+### Дані, повторний запуск і локальний Hardhat
+
+Ізольовані іменовані томи зберігають PostgreSQL, IPFS, холодні копії та ключі файлів, публічний маніфест і окремий локальний ключ оракула. ML-пакет монтується лише для читання. RAMCache порожніє після перезапуску FastAPI. Щоб тимчасово зупинити UI й API зі збереженням активної локальної мережі, використайте `docker compose --env-file .env.lab3-compose stop frontend api`. Для звичайного відновлення використайте `up -d --wait`.
+
+Hardhat втрачає стан після перезапуску свого процесу. FastAPI перевіряє ідентифікатор процесу, квитанції deployment, bytecode і підписанта оракула. Застарілий deployment блокує роботу API. Щоб свідомо створити новий локальний deployment, застосуйте до **того самого** Compose-проєкту:
+
+```sh
+docker compose --env-file .env.lab3-compose stop api frontend
+docker compose --env-file .env.lab3-compose up -d --wait hardhat
+docker compose --env-file .env.lab3-compose run --rm --no-deps deploy node lab3-chain.mjs deploy reinitialize
+docker compose --env-file .env.lab3-compose up -d --wait
+```
+
+Попередній маніфест архівується. Новий deployment отримує іншу область PostgreSQL і сховища. Старі записи, ключі й об’єкти залишаються в томах, але попередні права доступу не переносяться на нову мережу. Зберігайте файл конфігурації разом із його томами. Якщо seed зупинився між on-chain реєстрацією і підтвердженням, перевірте квитанцію та незавершене завантаження перед повтором.
+
+### Перевірки та діагностика
+
+- `docker compose --env-file .env.lab3-compose ps -a`, `/api/health` та `/openapi.json` показують стан сервісів і API. Для перевірок ЛР №3 скористайтеся [порядком CI](.github/workflows/ci.yml), який будує окремі стенди для регресії та браузера.
+- **Docker недоступний.** Запустіть Docker Desktop або Docker Engine і перевірте `docker version`. **Порт зайнято.** Виберіть вільні порти в локальній конфігурації та перебудуйте стек.
+- **ML-файл відсутній або пошкоджений.** Перевірте `ml/artifacts/` командою `verify-files`, відновіть погоджений пакет. Артефакти не потрібно перенавчати.
+- **PostgreSQL не готовий.** Перевірте стан контейнера і відповідність файлу конфігурації тому, з якого він був створений. Заміна пароля в env-файлі не змінює пароль у наявній БД.
+- **Kubo не готовий.** Перевірте стан сервісу `ipfs` та його том. API в контейнері користується `http://ipfs:5001/api/v0`.
+- **Помилка CORS чи MetaMask.** Відкривайте frontend за адресою, що відповідає `LAB3_WEB_PORT`, і використовуйте актуальні RPC URL та chain ID 31337. Для застарілого маніфесту виконайте явну переініціалізацію за інструкцією вище.
+- [Ручна перевірка MetaMask на Compose](frontend/README.md#ручна-перевірка-metamask-на-compose) залишається окремим критерієм. Статус hosted CI ЛР №3 підтверджується після погодженої публікації коду й пакета.
+
 ## Розгортання та верифікація в Ethereum Sepolia
 
 > **Статус:** усі три контракти розгорнуто в Ethereum Sepolia (`chainId = 11155111`), код верифіковано на Sepolia Etherscan (`Solidity v0.8.38+commit.1835d247`, `evmVersion: cancun`, `optimizer: 200`), виконано `seed`, повний 17-кроковий `demo` та аварійний сценарій `pause → replaceOracle → unpause → restoreOracle`. Детальний перелік транзакцій наведено у `docs/lab2/sepolia-deployment.md`, публічний маніфест — у `contracts/deployments/sepolia.json`.

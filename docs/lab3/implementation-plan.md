@@ -179,14 +179,14 @@
 
 ### Етап 13 (`LAB3-12`). Docker, CI та E2E-перевірка
 - **Мета:** налаштувати запуск усієї системи однією командою `docker compose up`, розширити `.github/workflows/ci.yml` перевірками ЛР №3 без руйнування 5 існуючих jobs ЛР №2, і пройти повний наскрізний головний та негативні сценарії в браузері.
-- **Файли:** `docker-compose.yml`, `docker/api.Dockerfile`, `docker/oracle.Dockerfile`, `docker/frontend.Dockerfile`, `scripts/bootstrap_lab3.py` (деплой/міграція/seed для локального стеку), `.github/workflows/ci.yml`, `README.md` (інструкція `docker compose up`).
-- **Інструменти та залежності:** Docker `29.9.1`, Docker Compose, GitHub Actions.
+- **Файли:** `docker-compose.yml`, Dockerfile-и для контрактів, API і frontend, `docker/lab3-chain.mjs`, `scripts/bootstrap_lab3.py`, `scripts/setup_lab3.py`, `scripts/lab3_artifacts.py`, `.github/workflows/ci.yml` та інструкція у `README.md`. Оракул працює всередині одного FastAPI worker, щоб уникнути другого процесу підписання.
+- **Інструменти:** Docker Engine `29.10.1`, Docker Compose `5.8.1`, GitHub Actions.
 - **Залежності від етапів:** Етап 12.
 - **Складність:** Середня / Висока.
 - **Ризики:** мережева взаємодія контейнерів (IPFS/Hardhat/Postgres healthchecks, порядок старту, монтування `runtime/local-deployment.json` та `ml/artifacts/`); збільшення часу виконання CI.
 - **Тестування / перевірка:** чистий запуск `docker compose up --build`, проходження всіх 10 кроків головного сценарію та 4 негативних сценаріїв у браузері, перевірка проходження всіх jobs у GitHub Actions (включно з 5 jobs ЛР №2).
 - **Критерії завершення:** система піднімається однією командою `docker compose up`, усі тести (ЛР №2 + ЛР №3) і CI зелені, головний і негативні сценарії відтворюються в браузері без консолі.
-- **Виконавець:** **Antigravity** (`docker-compose.yml`, Dockerfile-и, `bootstrap_lab3.py`, `README.md`); **Codex** (незалежний прогін перевірок CI, перевірка чистого запуску та аудит безпеки контейнерів).
+- **Передача:** LAB3-12A охоплює локальний запуск і підготовку CI. LAB3-12B охоплює погоджену публікацію коду та архіву, фактичний hosted CI й остаточне приймання. Ручна перевірка MetaMask залишається окремим критерієм.
 
 ---
 

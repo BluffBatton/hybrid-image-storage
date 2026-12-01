@@ -1567,12 +1567,12 @@ def test_regression_live_suite_refuses_foreign_stand_without_explicit_flag() -> 
 # ---------------------------------------------------------------------------
 
 
-def _live_services_available() -> tuple[bool, str]:
+def _live_services_available(ipfs_url: str) -> tuple[bool, str]:
     manifest = get_manifest_path(REPO_ROOT, "localhost")
     if not manifest.is_file():
         return False, "runtime/local-deployment.json missing"
     try:
-        ipfs_version(DEFAULT_IPFS_API_URL, timeout=2.0)
+        ipfs_version(ipfs_url, timeout=2.0)
         load_deployment(manifest, REPO_ROOT, timeout=2.0, load_env_signers=False)
     except Exception as exc:
         return False, str(exc)
@@ -1584,7 +1584,8 @@ def test_integration_real_oracle_end_to_end_kubo_hardhat_postgres_and_idempotenc
 ) -> None:
     """Full live E2E against real PostgreSQL 18.7, IPFS Kubo, and Hardhat CacheAuditRegistry
     using real AES-256-GCM encrypted image bytes and scope-isolated cold storage paths."""
-    ok, reason = _live_services_available()
+    ipfs_url = os.getenv("IPFS_API_URL", DEFAULT_IPFS_API_URL)
+    ok, reason = _live_services_available(ipfs_url)
     if not ok:
         pytest.skip(f"Live local Hardhat + Kubo not running ({reason})")
 
@@ -1597,7 +1598,7 @@ def test_integration_real_oracle_end_to_end_kubo_hardhat_postgres_and_idempotenc
     png_bytes = create_synthetic_png(variant=3)
     orig_hash = sha256_bytes(png_bytes)
     enc_bytes, _aes_key = encrypt_image(png_bytes)
-    img_cid = ipfs_add_and_pin(enc_bytes, api_url=DEFAULT_IPFS_API_URL, filename="live_e2e_oracle.enc")
+    img_cid = ipfs_add_and_pin(enc_bytes, api_url=ipfs_url, filename="live_e2e_oracle.enc")
 
     img_id, _reg_tx = register_image_on_chain(
         ctx,
@@ -1629,7 +1630,7 @@ def test_integration_real_oracle_end_to_end_kubo_hardhat_postgres_and_idempotenc
         oracle_private_key=HARDHAT_ORACLE_KEY,
         forecaster=verified_forecaster,
         oracle_artifacts_dir=tmp_path / "live_oracle",
-        ipfs_api_url=DEFAULT_IPFS_API_URL,
+        ipfs_api_url=ipfs_url,
     )
 
     # 1) First request: real LightGBM inference + IPFS pin + EIP-1559 signed tx + on-chain verify.
@@ -1655,7 +1656,7 @@ def test_integration_real_oracle_end_to_end_kubo_hardhat_postgres_and_idempotenc
     assert _is_model_registered(ctx, verified_forecaster.model_version_bytes32) is True
     onchain = get_audit_record(ctx, res1.audit_id)
     assert onchain["model_version"] == bytes.fromhex(EXPECTED_PRODUCTION_MODEL_SHA256)
-    ipfs_bytes = ipfs_cat(str(res1.report_uri).removeprefix("ipfs://"), api_url=DEFAULT_IPFS_API_URL)
+    ipfs_bytes = ipfs_cat(str(res1.report_uri).removeprefix("ipfs://"), api_url=ipfs_url)
     ver = verify_offchain_report_against_audit(
         report_bytes=ipfs_bytes,
         input_bytes=prep1.input_bytes,

@@ -611,12 +611,12 @@ def test_simulator_reproducible_and_strictly_no_future_leakage(tmp_path: Path) -
 # ---------------------------------------------------------------------------
 
 
-def _live_services_available() -> tuple[bool, str]:
+def _live_services_available(ipfs_url: str) -> tuple[bool, str]:
     manifest = get_manifest_path(REPO_ROOT, "localhost")
     if not manifest.is_file():
         return False, "runtime/local-deployment.json missing"
     try:
-        ipfs_version(DEFAULT_IPFS_API_URL, timeout=2.0)
+        ipfs_version(ipfs_url, timeout=2.0)
         load_deployment(manifest, REPO_ROOT, timeout=2.0, load_env_signers=False)
     except Exception as exc:
         return False, str(exc)
@@ -634,7 +634,8 @@ def test_integration_prefetch_first_user_cache_hit_denied_access_and_oracle_cach
     5) Decision is published via OracleService with decision_source='cache_planner' reusing
        the EXACT ml_forecasts row (zero duplicate forecasts), verified on-chain!
     """
-    ok, reason = _live_services_available()
+    ipfs_url = os.getenv("IPFS_API_URL", DEFAULT_IPFS_API_URL)
+    ok, reason = _live_services_available(ipfs_url)
     if not ok:
         pytest.skip(f"Live local Hardhat + Kubo not running ({reason})")
 
@@ -647,7 +648,7 @@ def test_integration_prefetch_first_user_cache_hit_denied_access_and_oracle_cach
     png_bytes = create_synthetic_png(variant=2)
     orig_hash = sha256_bytes(png_bytes)
     enc_bytes, aes_key = encrypt_image(png_bytes)
-    img_cid = ipfs_add_and_pin(enc_bytes, api_url=DEFAULT_IPFS_API_URL, filename="lab3_08_e2e.enc")
+    img_cid = ipfs_add_and_pin(enc_bytes, api_url=ipfs_url, filename="lab3_08_e2e.enc")
 
     img_id, _ = register_image_on_chain(ctx, owner=owner_addr, cid=img_cid, original_hash=orig_hash)
     price_wei = 10_000_000_000_000_000  # 0.01 ETH
@@ -698,7 +699,7 @@ def test_integration_prefetch_first_user_cache_hit_denied_access_and_oracle_cach
         registry_address=ctx.image_registry.address,
         forecast_date=date(2026, 10, 5),
         mode="synthetic_demo",
-        ipfs_cat_fn=lambda c: ipfs_cat(c, api_url=DEFAULT_IPFS_API_URL),
+        ipfs_cat_fn=lambda c: ipfs_cat(c, api_url=ipfs_url),
         cold_dir=cold_dir,
         keys_dir=keys_dir,
         forecaster=verified_forecaster,
@@ -758,7 +759,7 @@ def test_integration_prefetch_first_user_cache_hit_denied_access_and_oracle_cach
         oracle_private_key=HARDHAT_ORACLE_KEY,
         forecaster=verified_forecaster,
         oracle_artifacts_dir=tmp_path / "oracle_out",
-        ipfs_api_url=DEFAULT_IPFS_API_URL,
+        ipfs_api_url=ipfs_url,
     )
     prepared, proc_res = publish_planner_decision_via_oracle(
         oracle_service=oracle_svc,
@@ -783,7 +784,7 @@ def test_integration_prefetch_first_user_cache_hit_denied_access_and_oracle_cach
     onchain_audit = get_audit_record(ctx, proc_res.audit_id)
     assert onchain_audit["should_cache"] is True
     assert _is_model_registered(ctx, verified_forecaster.model_version_bytes32) is True
-    ipfs_rep_bytes = ipfs_cat(str(proc_res.report_uri).removeprefix("ipfs://"), api_url=DEFAULT_IPFS_API_URL)
+    ipfs_rep_bytes = ipfs_cat(str(proc_res.report_uri).removeprefix("ipfs://"), api_url=ipfs_url)
     ipfs_rep = json.loads(ipfs_rep_bytes.decode("utf-8"))
     assert ipfs_rep["cachingDecision"] == {"shouldCache": True, "decisionSource": "cache_planner"}
     ver = verify_offchain_report_against_audit(

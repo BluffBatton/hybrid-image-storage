@@ -20,11 +20,17 @@ export async function connectBrowser(url) {
   let next = 0;
   const calls = new Map();
   const requests = [];
+  const responses = [];
   const errors = [];
   socket.addEventListener('message', ({ data }) => {
     const message = JSON.parse(data);
     if (message.method === 'Network.requestWillBeSent') {
       requests.push({ method: message.params.request.method, url: message.params.request.url });
+    }
+    if (message.method === 'Network.responseReceived') {
+      const { url, status, headers } = message.params.response;
+      const storage = Object.entries(headers).find(([name]) => name.toLowerCase() === 'x-storage-source');
+      responses.push({ url, status, type: message.params.type, storageSource: storage?.[1] });
     }
     if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.text);
     const pending = calls.get(message.id);
@@ -57,7 +63,7 @@ export async function connectBrowser(url) {
 
   const visible = `(node) => Boolean(node?.getClientRects().length && !node.disabled)`;
   return {
-    command, evaluate, requests, errors,
+    command, evaluate, requests, responses, errors,
     close() { socket.close(); },
     async text(value) { await until(() => evaluate(`document.body?.innerText.includes(${JSON.stringify(value)})`), value); },
     async click(selector, label) {

@@ -301,19 +301,12 @@ jobs:
           ipfs daemon > "$RUNNER_TEMP/ci-python-logs/kubo.log" 2>&1 &
           IPFS_PID=$!
 
-          npm --prefix contracts run node > "$RUNNER_TEMP/ci-python-logs/hardhat-node.log" 2>&1 &
+          npm --prefix contracts run node > >(sed -E 's/Private Key: 0x[0-9a-fA-F]+/Private Key: <redacted>/g' > "$RUNNER_TEMP/ci-python-logs/hardhat-node-sanitized.log") 2>&1 &
           HH_PID=$!
 
           cleanup() {
             kill "$HH_PID" "$IPFS_PID" 2>/dev/null || true
             wait "$HH_PID" "$IPFS_PID" 2>/dev/null || true
-            # Strip Hardhat test private keys from diagnostic log before any artifact upload
-            if [ -f "$RUNNER_TEMP/ci-python-logs/hardhat-node.log" ]; then
-              sed -E 's/Private Key: 0x[0-9a-fA-F]+/Private Key: <redacted>/g' \
-                "$RUNNER_TEMP/ci-python-logs/hardhat-node.log" \
-                > "$RUNNER_TEMP/ci-python-logs/hardhat-node-sanitized.log"
-              rm -f "$RUNNER_TEMP/ci-python-logs/hardhat-node.log"
-            fi
           }
           trap cleanup EXIT
 
@@ -367,3 +360,85 @@ jobs:
             ${{ runner.temp }}/ci-python-logs/hardhat-node-sanitized.log
           retention-days: 14
           if-no-files-found: warn
+
+  lab3-compose:
+    name: Lab 3 (frozen ML, Linux regression and Compose browser E2E)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: lab3-ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14.6'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.18.0'
+
+      - name: Verify and install the release of frozen ML files
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r release archive < <(python -c 'import json; from pathlib import Path; p=json.loads(Path("ml/frozen_package.json").read_text()); print(p["release"], p["archive"])')
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/$release/$archive"
+          if ! curl --fail --silent --show-error --location --retry 3 "$url" --output "$RUNNER_TEMP/$archive"; then
+            echo "::error::Required frozen ML package is unavailable. The approved release asset must be published for full Lab 3 CI."
+            exit 1
+          fi
+          python -B -m scripts.lab3_artifacts unpack "$RUNNER_TEMP/$archive"
+          STACK_ENV="$RUNNER_TEMP/lab3-compose.env"
+          python -B -m scripts.setup_lab3 --env-file "$STACK_ENV" --empty
+          echo "STACK_ENV=$STACK_ENV" >> "$GITHUB_ENV"
+
+      - name: Build Linux images, test frontend, and run the complete Python suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          stack=(docker compose --env-file "$STACK_ENV" -p lab3-ci-regression -f docker-compose.yml -f docker/compose.test.yml)
+          export LAB3_RPC_PORT=8561 LAB3_TEST_IPFS_PORT=55002 LAB3_TEST_POSTGRES_PORT=55433
+          "${stack[@]}" build api
+          "${stack[@]}" up -d --wait --wait-timeout 120 postgres ipfs hardhat deploy
+          "${stack[@]}" run --rm --no-deps regression
+
+      - name: Verify clean stack and run browser acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose --env-file "$STACK_ENV" -f docker-compose.yml -f docker/compose.test.yml up --build -d --wait --wait-timeout 150
+          export LAB3_BROWSER_EXECUTABLE="$(command -v google-chrome || command -v chromium)"
+          "$LAB3_BROWSER_EXECUTABLE" --version
+          export LAB3_COMPOSE_PROJECT="$COMPOSE_PROJECT_NAME" LAB3_COMPOSE_ENV_FILE="$STACK_ENV"
+          export LAB3_E2E_API_URL=http://127.0.0.1:8120 LAB3_E2E_WEB_URL=http://127.0.0.1:5190 LAB3_E2E_RPC_URL=http://127.0.0.1:8560
+          export LAB3_E2E_EVIDENCE="$RUNNER_TEMP/lab3-browser"
+          export LAB3_E2E_DEPLOYMENT="$(curl --fail --silent "$LAB3_E2E_API_URL/api/health" | python -c 'import json,sys; h=json.load(sys.stdin); assert h["status"]=="healthy"; print(h["deployment_id"])')"
+          curl --fail --silent "$LAB3_E2E_API_URL/openapi.json" | python -c 'import json,sys; p=json.load(sys.stdin)["paths"]; assert sum(k in {"get","post","patch","put","delete","head","options","trace"} for v in p.values() for k in v)==25'
+          node --test frontend/test/live-acceptance.test.js
+          node --test frontend/test/live-resilience.test.js
+
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lab3-compose-browser
+          path: |
+            ${{ runner.temp }}/lab3-browser/**/evidence.json
+            ${{ runner.temp }}/lab3-browser/**/*-1024.png
+            ${{ runner.temp }}/lab3-browser/**/*-1280.png
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Report service status
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$STACK_ENV" ]; then
+            docker compose --env-file "$STACK_ENV" -f docker-compose.yml -f docker/compose.test.yml ps -a
+          fi

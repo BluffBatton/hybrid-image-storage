@@ -9,15 +9,17 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { connectBrowser, until } from './live-browser.js';
 
-const apiRoot = 'http://127.0.0.1:8115';
-const web = 'http://127.0.0.1:5185';
-const rpcRoot = 'http://127.0.0.1:8557';
-const deployment = process.env.LAB3_10R_DEPLOYMENT ?? 'localhost-frontend-lab3-10r';
+const apiRoot = process.env.LAB3_E2E_API_URL ?? 'http://127.0.0.1:8115';
+const web = process.env.LAB3_E2E_WEB_URL ?? 'http://127.0.0.1:5185';
+const rpcRoot = process.env.LAB3_E2E_RPC_URL ?? 'http://127.0.0.1:8557';
+const deployment = process.env.LAB3_E2E_DEPLOYMENT ?? process.env.LAB3_10R_DEPLOYMENT ?? 'localhost-frontend-lab3-10r';
 const repository = new URL('../../', import.meta.url);
-const evidence = fileURLToPath(new URL('runtime/frontend/lab3-10r/evidence/', repository));
-const python = fileURLToPath(new URL('.venv/Scripts/python.exe', repository));
+const evidence = process.env.LAB3_E2E_EVIDENCE ?? fileURLToPath(new URL('runtime/frontend/lab3-10r/evidence/', repository));
+const python = process.env.LAB3_PYTHON ?? (process.platform === 'win32'
+  ? fileURLToPath(new URL('.venv/Scripts/python.exe', repository)) : 'python3');
 const programFiles = process.env['ProgramFiles(x86)'];
-const browserPath = process.env.LAB3_BROWSER_EXECUTABLE ?? (programFiles ? join(programFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe') : 'msedge');
+const browserPath = process.env.LAB3_BROWSER_EXECUTABLE ?? (process.platform === 'win32'
+  ? join(programFiles ?? 'C:/Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe') : 'chromium');
 
 async function rpc(method, params = []) {
   const response = await fetch(rpcRoot, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -43,13 +45,13 @@ async function auth(address) {
   return { Authorization: 'Bearer ' + credentials.access_token };
 }
 
-function adapter() {
+function adapter(rpcUrl) {
   const listeners = new Map();
   let account = 4;
   let wrong = false;
   let reject = false;
   async function rpc(method, params) {
-    const response = await fetch('http://127.0.0.1:8557', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const response = await fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', method, params, id: 1 }) });
     const { result, error } = await response.json();
     if (error) throw Object.assign(new Error(error.message), { code: error.code });
@@ -74,7 +76,21 @@ function adapter() {
   };
 }
 
-test('LAB3-10R single deployment and selected image through the complete browser lifecycle', { timeout: 210_000 }, async (t) => {
+async function mapDemoImage(id) {
+  const project = process.env.LAB3_COMPOSE_PROJECT;
+  if (project) {
+    const envFile = process.env.LAB3_COMPOSE_ENV_FILE;
+    assert.ok(envFile, 'An explicit isolated Compose env file is required');
+    await promisify(execFile)('docker', ['compose', '--env-file', envFile, '-p', project,
+      '-f', 'docker-compose.yml', '-f', 'docker/compose.test.yml', 'exec', '-T', 'api',
+      'python', '-m', 'scripts.bootstrap_lab3', 'map-e2e', id], { cwd: fileURLToPath(repository) });
+  } else {
+    await promisify(execFile)(python, ['-B', '-m', 'scripts.run_lab3_10d_fixture', 'map',
+      '--port', new URL(apiRoot).port, '--image', id], { cwd: fileURLToPath(repository) });
+  }
+}
+
+test('One deployment and selected image through the complete browser lifecycle', { timeout: 210_000 }, async (t) => {
   const health = await json('/api/health');
   assert.equal(health.deployment_id, deployment);
   assert.equal(health.status, 'healthy');
@@ -143,7 +159,7 @@ test('LAB3-10R single deployment and selected image through the complete browser
   await page.command('Network.enable');
   await page.command('Runtime.enable');
   await page.command('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
-  await page.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${adapter.toString()})()` });
+  await page.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${adapter.toString()})(${JSON.stringify(rpcRoot)})` });
   await page.command('Page.navigate', { url: web + '/#/my-images' });
   await sign();
   checks.ownerAuthenticated = true;
@@ -226,7 +242,7 @@ test('LAB3-10R single deployment and selected image through the complete browser
   await screen('negative-role');
 
   await sign(3);
-  await promisify(execFile)(python, ['-B', '-m', 'scripts.run_lab3_10d_fixture', 'map', '--port', '8115', '--image', id]);
+  await mapDemoImage(id);
   const beforeAnomaly = (await json('/api/ml/predictions')).items.length;
   const invalid = await json('/api/ml/predict', { headers: operator, body: { features: { lag1: -5, lag2: 0, lag7: 0, mean7: 0, weekday: 9 } }, status: 422 });
   assert.ok(invalid.code);
@@ -236,6 +252,11 @@ test('LAB3-10R single deployment and selected image through the complete browser
   await click('Generate Forecast');
   await page.text('non-negative');
   await screen('negative-ml');
+  await page.fill('input[name=lag1]', '0');
+  await page.fill('input[name=weekday]', '9');
+  await click('Generate Forecast');
+  await page.text('weekday must be');
+  await screen('negative-weekday');
   assert.equal((await json('/api/ml/predictions')).items.length, beforeAnomaly);
   negative.mlAnomaly = 422;
   await change('#page select[name=mode]', 'synthetic_demo');
@@ -263,7 +284,8 @@ test('LAB3-10R single deployment and selected image through the complete browser
   const analytics = await json('/api/cache/analytics');
   assert.ok(analytics.cached_image_ids_lru.includes(id) && analytics.ram_cache.used_bytes > 0);
   assert.equal(analytics.successful_user_requests, 0);
-  checks.prefetch = { bytes: analytics.ram_cache.used_bytes, firstUserDeliveryPending: true };
+  assert.ok(analytics.latest_plan?.plan_id);
+  checks.prefetch = { planId: analytics.latest_plan.plan_id, bytes: analytics.ram_cache.used_bytes, firstUserDeliveryPending: true };
   await screen('cache-analytics');
   await screen('cache-planner', 'table[aria-label="Prefetch plan items"]');
   await go('/predictions');
@@ -275,7 +297,7 @@ test('LAB3-10R single deployment and selected image through the complete browser
   assert.equal(job.image_id, id);
   assert.equal(job.model_sha256, forecasts.items[0].model_sha256);
   assert.equal((await rpc('eth_getTransactionReceipt', [job.tx_hash])).status, '0x1');
-  checks.audit = { id: job.audit_id, txHash: job.tx_hash, forecastId };
+  checks.audit = { id: job.audit_id, txHash: job.tx_hash, forecastId, modelSha256: job.model_sha256 };
   await screen('oracle-confirmed', '.ml-oracle-state');
 
   await sign(5);
@@ -285,6 +307,9 @@ test('LAB3-10R single deployment and selected image through the complete browser
   await page.text('RAM Cache');
   const response = await json('/api/cache/analytics');
   assert.equal(response.delivery_sources.ram_cache.requests, 1);
+  const firstDelivery = page.responses.find((reply) =>
+    reply.url === `${apiRoot}/api/images/${id}/content` && reply.type !== 'Preflight' && reply.status === 200);
+  assert.equal(firstDelivery?.storageSource, 'ram_cache');
   checks.download = { source: 'ram_cache', sha256: createHash('sha256').update(png).digest('hex') };
   await screen('image-details');
   await screen('image-match', '.image-download-status');
