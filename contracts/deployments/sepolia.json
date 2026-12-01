@@ -1,0 +1,65 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "deployedAt": "2026-11-28T23:35:00Z",
+  "rpcUrlEnv": "SEPOLIA_RPC_URL",
+  "explorerBaseUrl": "https://sepolia.etherscan.io",
+  "compiler": {
+    "buildProfile": "default",
+    "solidity": "0.8.38",
+    "evmVersion": "cancun",
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "openzeppelin": "5.6.1"
+  },
+  "contracts": {
+    "ImageRegistry": {
+      "address": "0x95cD111F76Fe1F61c5ECCb7b6c24770eCc29d6De",
+      "contractFqn": "contracts/ImageRegistry.sol:ImageRegistry",
+      "artifact": "contracts/artifacts/contracts/ImageRegistry.sol/ImageRegistry.json",
+      "constructorArgs": [
+        "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF",
+        "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF"
+      ],
+      "txHash": "0x0b1eb44be36ad3977fc9857b57a120d554a57418e0e0d9ab352cd96763a93edd",
+      "blockNumber": 12233153,
+      "gasUsed": 7101438
+    },
+    "AccessPayment": {
+      "address": "0xD590989c767d0E0a72EFD822Dd6C05cB3Dd3fcc5",
+      "contractFqn": "contracts/AccessPayment.sol:AccessPayment",
+      "artifact": "contracts/artifacts/contracts/AccessPayment.sol/AccessPayment.json",
+      "constructorArgs": [
+        "0x95cD111F76Fe1F61c5ECCb7b6c24770eCc29d6De",
+        "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF",
+        "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF"
+      ],
+      "txHash": "0x55981c846ddb5fc01042bc138d8ae212e1c2b9118c7a2de5d7afdff41e3c5251",
+      "blockNumber": 12233154,
+      "gasUsed": 9095620
+    },
+    "CacheAuditRegistry": {
+      "address": "0x85B26edFEE87AdBBF9b73623D31df04c6dd01E88",
+      "contractFqn": "contracts/CacheAuditRegistry.sol:CacheAuditRegistry",
+      "artifact": "contracts/artifacts/contracts/CacheAuditRegistry.sol/CacheAuditRegistry.json",
+      "constructorArgs": [
+        "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF",
+        "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF",
+        "0x0Bfc9f17a1FC4FB1164F003c16d321A1c3E6CA51"
+      ],
+      "txHash": "0x2500b1a90b9c4e3e7044b40b5639cae8fd87df1d61955351bc7de03093ee4798",
+      "blockNumber": 12233155,
+      "gasUsed": 8132050
+    }
+  },
+  "accounts": {
+    "deployer": "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF",
+    "admin": "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF",
+    "pauser": "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF",
+    "oracle": "0x0Bfc9f17a1FC4FB1164F003c16d321A1c3E6CA51",
+    "owner": "0x97ef2AB0C68D957DEB13D4FAA9fF4BfF6D3CD2eF",
+    "buyer": "0xf7DBf073DD40D8851396F6CB1d2157Ab11819345"
+  }
+}

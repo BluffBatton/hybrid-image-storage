@@ -1,0 +1,29 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: hybrid-storage-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-image_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or environment}
+      POSTGRES_DB: ${POSTGRES_DB:-image_storage}
+      POSTGRES_TEST_DB: ${POSTGRES_TEST_DB:-image_storage_test}
+      POSTGRES_TEST_USER: ${POSTGRES_TEST_USER:-image_app_test}
+      POSTGRES_TEST_PASSWORD: ${POSTGRES_TEST_PASSWORD:?Set POSTGRES_TEST_PASSWORD in .env or environment}
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - hybrid_storage_pg18_data:/var/lib/postgresql
+      - ./postgres/init-test-db.sh:/docker-entrypoint-initdb.d/01-init-test-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-image_app} -d $${POSTGRES_DB:-image_storage}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  hybrid_storage_pg18_data:
+    name: hybrid_storage_pg18_data

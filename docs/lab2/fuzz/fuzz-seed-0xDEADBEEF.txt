@@ -1,0 +1,14 @@
+No files changed, compilation skipped
+
+Ran 8 tests for foundry-test/Fuzz.t.sol:FuzzTest
+[PASS] testFuzz_AccessPayment_BuyWithdrawAndOwnerIsolation(uint128,uint128,uint128,uint32) (runs: 1000, μ: 814760, ~: 817934)
+[PASS] testFuzz_AccessPayment_GrantRevokeAndRepurchase(address,uint128) (runs: 1000, μ: 479407, ~: 479513)
+[PASS] testFuzz_AccessPayment_NegativePaymentsDeadlinesAndUpperBounds(uint128,uint128,uint64) (runs: 1000, μ: 408978, ~: 409061)
+[PASS] testFuzz_CacheAuditRegistry_PublishValid(uint256,bytes32,bytes32,bytes32,uint64,uint32,uint32,bool,uint16) (runs: 1000, μ: 366740, ~: 301886)
+[PASS] testFuzz_CacheAuditRegistry_RejectsInvalidDuplicateAndUnauthorized(address,bytes32,uint64,uint16) (runs: 1000, μ: 445792, ~: 444934)
+[PASS] testFuzz_CacheAuditRegistry_ZeroAndUint32MaxBoundaries(uint256,bytes32,bytes32,bytes32) (runs: 1000, μ: 574090, ~: 574392)
+[PASS] testFuzz_ImageRegistry_RegisterMetadataAndTransitions(address,uint8,bytes32,bytes32,uint8) (runs: 1000, μ: 435528, ~: 427655)
+[PASS] testFuzz_ImageRegistry_RejectsInvalidDataUnauthorizedAndInvalidTransitions(address,address,uint16,uint256) (runs: 1000, μ: 373897, ~: 371901)
+Suite result: ok. 8 passed; 0 failed; 0 skipped; finished in 268.19ms (1.86s CPU time)
+
+Ran 1 test suite in 269.11ms (268.19ms CPU time): 8 tests passed, 0 failed, 0 skipped (8 total tests)

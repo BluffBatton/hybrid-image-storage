@@ -1,0 +1,210 @@
+'forge clean' running (wd: contracts)
+'forge config --json' running
+'forge build --build-info --deny never --skip ./foundry-test/** ./script/** --force' running (wd: contracts)
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 
++ Contract AccessPayment (Most derived contract)
+  - From ReentrancyGuard
+    - _nonReentrantAfter() (private)
+    - _nonReentrantBefore() (private)
+    - _nonReentrantBeforeView() (private)
+    - _reentrancyGuardEntered() (internal)
+    - _reentrancyGuardStorageSlot() (internal)
+    - constructor() (internal)
+  - From Pausable
+    - _pause() (internal)
+    - _requireNotPaused() (internal)
+    - _requirePaused() (internal)
+    - _unpause() (internal)
+    - paused() (public)
+  - From Context
+    - _contextSuffixLength() (internal)
+    - _msgData() (internal)
+    - _msgSender() (internal)
+  - From AccessControl
+    - _checkRole(bytes32) (internal)
+    - _checkRole(bytes32,address) (internal)
+    - _grantRole(bytes32,address) (internal)
+    - _revokeRole(bytes32,address) (internal)
+    - _setRoleAdmin(bytes32,bytes32) (internal)
+    - getRoleAdmin(bytes32) (public)
+    - grantRole(bytes32,address) (public)
+    - hasRole(bytes32,address) (public)
+    - renounceRole(bytes32,address) (public)
+    - revokeRole(bytes32,address) (public)
+    - supportsInterface(bytes4) (public)
+  - From AccessPayment
+    - balanceOf(address) (external)
+    - buyAccess(uint256,uint64) (external)
+    - constructor(address,address,address) (public)
+    - getSale(uint256) (external)
+    - grantAccess(uint256,address) (external)
+    - hasAccess(uint256,address) (external)
+    - pause() (external)
+    - revokeAccess(uint256,address) (external)
+    - setSale(uint256,uint128,bool) (external)
+    - unpause() (external)
+    - withdraw(uint256) (external)
+
++ Contract CacheAuditRegistry (Most derived contract)
+  - From Pausable
+    - _pause() (internal)
+    - _requireNotPaused() (internal)
+    - _requirePaused() (internal)
+    - _unpause() (internal)
+    - paused() (public)
+  - From Context
+    - _contextSuffixLength() (internal)
+    - _msgData() (internal)
+    - _msgSender() (internal)
+  - From AccessControl
+    - _checkRole(bytes32) (internal)
+    - _checkRole(bytes32,address) (internal)
+    - _grantRole(bytes32,address) (internal)
+    - _revokeRole(bytes32,address) (internal)
+    - _setRoleAdmin(bytes32,bytes32) (internal)
+    - getRoleAdmin(bytes32) (public)
+    - hasRole(bytes32,address) (public)
+    - supportsInterface(bytes4) (public)
+  - From CacheAuditRegistry
+    - activeOracle() (external)
+    - constructor(address,address,address) (public)
+    - getAudit(uint256) (external)
+    - getAuditId(bytes32) (external)
+    - grantRole(bytes32,address) (public)
+    - isModelRegistered(bytes32) (external)
+    - pause() (external)
+    - publishAudit(CacheAuditRegistry.AuditInput) (external)
+    - renounceRole(bytes32,address) (public)
+    - replaceOracle(address) (external)
+    - revokeRole(bytes32,address) (public)
+    - totalAudits() (external)
+    - unpause() (external)
+
++ Contract ImageRegistry (Most derived contract)
+  - From Pausable
+    - _pause() (internal)
+    - _requireNotPaused() (internal)
+    - _requirePaused() (internal)
+    - _unpause() (internal)
+    - paused() (public)
+  - From Context
+    - _contextSuffixLength() (internal)
+    - _msgData() (internal)
+    - _msgSender() (internal)
+  - From AccessControl
+    - _checkRole(bytes32) (internal)
+    - _checkRole(bytes32,address) (internal)
+    - _grantRole(bytes32,address) (internal)
+    - _revokeRole(bytes32,address) (internal)
+    - _setRoleAdmin(bytes32,bytes32) (internal)
+    - getRoleAdmin(bytes32) (public)
+    - grantRole(bytes32,address) (public)
+    - hasRole(bytes32,address) (public)
+    - renounceRole(bytes32,address) (public)
+    - revokeRole(bytes32,address) (public)
+    - supportsInterface(bytes4) (public)
+  - From ImageRegistry
+    - activateImage(uint256) (external)
+    - constructor(address,address) (public)
+    - exists(uint256) (external)
+    - getImage(uint256) (external)
+    - getImageStatus(uint256) (external)
+    - isImageActive(uint256) (external)
+    - ownerOf(uint256) (external)
+    - pause() (external)
+    - registerImage(string,bytes32) (external)
+    - suspendImage(uint256) (external)
+    - totalImages() (external)
+    - unpause() (external)
+
++ Contract IImageRegistry
+  - From IImageRegistry
+    - exists(uint256) (external)
+    - getImageStatus(uint256) (external)
+    - isImageActive(uint256) (external)
+    - ownerOf(uint256) (external)
+
++ Contract ReentrantAttacker (Most derived contract)
+  - From ReentrantAttacker
+    - configureAttack(bool,uint256) (external)
+    - constructor(address,address) (public)
+    - receive() (external)
+    - registerAndEnableSale(string,bytes32,uint128) (external)
+    - setRejectEth(bool) (external)
+    - triggerWithdraw(uint256) (external)
+
++ Contract AccessControl
+  - From Context
+    - _contextSuffixLength() (internal)
+    - _msgData() (internal)
+    - _msgSender() (internal)
+  - From AccessControl
+    - _checkRole(bytes32) (internal)
+    - _checkRole(bytes32,address) (internal)
+    - _grantRole(bytes32,address) (internal)
+    - _revokeRole(bytes32,address) (internal)
+    - _setRoleAdmin(bytes32,bytes32) (internal)
+    - getRoleAdmin(bytes32) (public)
+    - grantRole(bytes32,address) (public)
+    - hasRole(bytes32,address) (public)
+    - renounceRole(bytes32,address) (public)
+    - revokeRole(bytes32,address) (public)
+    - supportsInterface(bytes4) (public)
+
++ Contract IAccessControl
+  - From IAccessControl
+    - getRoleAdmin(bytes32) (external)
+    - grantRole(bytes32,address) (external)
+    - hasRole(bytes32,address) (external)
+    - renounceRole(bytes32,address) (external)
+    - revokeRole(bytes32,address) (external)
+
++ Contract Context
+  - From Context
+    - _contextSuffixLength() (internal)
+    - _msgData() (internal)
+    - _msgSender() (internal)
+
++ Contract Pausable
+  - From Context
+    - _contextSuffixLength() (internal)
+    - _msgData() (internal)
+    - _msgSender() (internal)
+  - From Pausable
+    - _pause() (internal)
+    - _requireNotPaused() (internal)
+    - _requirePaused() (internal)
+    - _unpause() (internal)
+    - paused() (public)
+
++ Contract ReentrancyGuard
+  - From ReentrancyGuard
+    - _nonReentrantAfter() (private)
+    - _nonReentrantBefore() (private)
+    - _nonReentrantBeforeView() (private)
+    - _reentrancyGuardEntered() (internal)
+    - _reentrancyGuardStorageSlot() (internal)
+    - constructor() (internal)
+
++ Contract StorageSlot (Most derived contract)
+  - From StorageSlot
+    - getAddressSlot(bytes32) (internal)
+    - getBooleanSlot(bytes32) (internal)
+    - getBytes32Slot(bytes32) (internal)
+    - getBytesSlot(bytes) (internal)
+    - getBytesSlot(bytes32) (internal)
+    - getInt256Slot(bytes32) (internal)
+    - getStringSlot(bytes32) (internal)
+    - getStringSlot(string) (internal)
+    - getUint256Slot(bytes32) (internal)
+
++ Contract ERC165
+  - From ERC165
+    - supportsInterface(bytes4) (public)
+
++ Contract IERC165
+  - From IERC165
+    - supportsInterface(bytes4) (external)
+
+INFO:Slither:. analyzed (13 contracts)

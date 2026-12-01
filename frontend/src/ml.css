@@ -1,0 +1,72 @@
+.ml-workspace, .ml-two {
+  display: grid;
+  align-items: start;
+  gap: 15px;
+  min-width: 0;
+}
+.ml-workspace { margin-block: 16px; grid-template-columns: minmax(0, 1fr); }
+.ml-panel { grid-template-columns: minmax(0, 1fr); }
+.ml-workspace > .ml-workspace { margin-block: 0; }
+.ml-workspace:empty { display: none; }
+.ml-forecast-details, .ml-oracle-state { scroll-margin-top: calc(var(--header-height) + 12px); }
+.ml-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ml-data {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ml-data > div {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+}
+.ml-data dt { font-size: 12px; color: var(--text-secondary); }
+.ml-data dd { font-size: 14px; font-weight: 560; overflow-wrap: anywhere; }
+.ml-data > div:has(.ml-hash) { grid-column: 1 / -1; }
+.ml-hash { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ml-hash code, .ml-break { overflow-wrap: anywhere; white-space: normal; }
+.ml-hash code { font-size: 12px; }
+.ml-form-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  align-items: end;
+  gap: 10px;
+}
+.ml-form-fields > .button { justify-self: start; }
+.ml-table td { overflow-wrap: anywhere; }
+.ml-table td > .button { white-space: normal; min-width: 108px; }
+.ml-table-wrap:focus-visible { outline-offset: 1px; }
+.ml-table td .mono { white-space: nowrap; }
+.ml-table[aria-label='SHAP feature values'] th { white-space: normal; }
+.ml-metric-cell { display: grid; gap: 2px; min-width: 90px; }
+.ml-metric-cell .muted { font-size: 11px; }
+.ml-chart { width: 100%; height: auto; display: block; }
+.ml-chart-axis { stroke: var(--text-secondary); stroke-width: 1; }
+.ml-chart-label { fill: var(--text-primary); font: 13px Inter, sans-serif; }
+.ml-chart-value { fill: var(--text-secondary); font: 12px var(--mono-font); }
+.ml-chart-positive { fill: var(--accent-primary); }
+.ml-chart-negative { fill: #f97777; }
+.ml-chart-bar { fill: #7778a1; }
+.ml-chart-interval { fill: none; stroke: var(--text-primary); stroke-width: 1.15; }
+.ml-explanation { color: var(--text-primary); font-size: 13px; }
+.ml-oracle-state { display: grid; gap: 10px; }
+.ml-events { display: grid; gap: 8px; }
+.ml-events li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  border-top: 1px solid var(--border-default); padding: 8px 0; font-size: 13px;
+}
+.ml-events code { color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.ml-model-card > summary { font-weight: 650; }
+.ml-model-card > p { margin-top: 9px; color: var(--text-secondary); }
+.ml-model-card > a { display: inline-block; margin-top: 10px; }
+@media (max-width: 1020px) {
+  .ml-forecast-details { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1021px) and (max-width: 1150px) {
+  .ml-forecast-details { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
+}
+@media (max-width: 690px) {
+  .ml-data, .ml-two { grid-template-columns: minmax(0, 1fr); }
+}
