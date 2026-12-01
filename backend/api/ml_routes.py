@@ -539,14 +539,14 @@ def build_ml_router(
                 effective_dataset_id: int | None = None
             else:
                 img_ds_id = image_row.get("dataset_image_id")
-                effective_dataset_id = payload.dataset_image_id if payload.dataset_image_id is not None else img_ds_id
-                if effective_dataset_id is None:
+                if img_ds_id is None:
                     raise ImageApiError(
                         "synthetic_demo requires dataset_image_id mapped on the image",
                         code="missing_dataset_image_id",
                         status_code=400,
                     )
-                if img_ds_id is not None and int(effective_dataset_id) != int(img_ds_id):
+                effective_dataset_id = int(img_ds_id)
+                if payload.dataset_image_id is not None and payload.dataset_image_id != effective_dataset_id:
                     raise ImageApiError(
                         "Requested dataset_image_id does not match the image's mapped dataset_image_id",
                         code="dataset_image_id_mismatch",
@@ -554,7 +554,7 @@ def build_ml_router(
                     )
                 try:
                     extracted = extract_synthetic_demo_features(
-                        dataset_image_id=int(effective_dataset_id),
+                        dataset_image_id=effective_dataset_id,
                         forecast_date=target_date,
                         require_val_select=True,
                     )

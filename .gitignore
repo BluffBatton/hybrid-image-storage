@@ -4,6 +4,7 @@
 !.env.example
 runtime/
 materials/
+/evidence/norton-metamask/
 
 # Python
 .venv/

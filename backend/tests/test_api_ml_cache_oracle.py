@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from eth_account import Account
@@ -33,6 +34,7 @@ from backend.api import (
     get_scoped_cold_dir,
     get_scoped_keys_dir,
 )
+from backend.api import ml_routes
 from backend.blockchain_client import LOCAL_CHAIN_ID, load_env_file
 from backend.cache.ram_cache import CacheKey
 from backend.crypto_storage import encrypt_image, save_cold_copy, save_key, sha256_bytes
@@ -362,6 +364,54 @@ def _seed_image_in_db_and_storage(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("mapped_id", "requested_id", "expected_code"),
+    [
+        pytest.param(None, 783, "missing_dataset_image_id", id="unmapped-explicit"),
+        pytest.param(None, None, "missing_dataset_image_id", id="unmapped-omitted"),
+        pytest.param(783, 747, "dataset_image_id_mismatch", id="mapped-mismatch"),
+    ],
+)
+def test_synthetic_demo_rejects_invalid_dataset_mapping_before_inference(
+    clean_db: str, manifest_file: Path, tmp_path: Path, verified_forecaster, monkeypatch,
+    mapped_id: int | None, requested_id: int | None, expected_code: str,
+) -> None:
+    admin = Account.create()
+    oracle = Account.create()
+    chain = _FakeAuditRegistryState(oracle_addr=oracle.address, admin_addr=admin.address)
+    cfg = _make_config(db_url=clean_db, manifest_file=manifest_file, tmp_path=tmp_path)
+    _seed_image_in_db_and_storage(
+        db_url=clean_db, cfg=cfg, ipfs=_FakeIpfs(), image_id=1,
+        owner=admin.address, dataset_image_id=mapped_id,
+    )
+    predict = Mock(wraps=verified_forecaster.predict_one)
+    save = Mock(wraps=ml_routes.save_ml_forecast)
+    monkeypatch.setattr(verified_forecaster, "predict_one", predict)
+    monkeypatch.setattr(ml_routes, "save_ml_forecast", save)
+    app = create_app(
+        cfg, forecaster=verified_forecaster,
+        deployment_ctx=_FakeDeploymentCtx(chain),  # type: ignore[arg-type]
+        oracle_service=None, skip_schema_init=True,
+    )
+
+    payload = {"image_id": 1, "mode": "synthetic_demo", "forecast_date": "2026-10-05"}
+    if requested_id is not None:
+        payload["dataset_image_id"] = requested_id
+    with TestClient(app) as client:
+        response = client.post("/api/ml/predict", headers=_auth_hdr(admin.address, cfg), json=payload)
+
+    assert response.status_code == 400, (
+        f"{response.status_code} {response.text}; inference calls={predict.call_count}, "
+        f"save calls={save.call_count}"
+    )
+    assert response.json()["code"] == expected_code
+    predict.assert_not_called()
+    save.assert_not_called()
+    with get_connection(clean_db) as conn:
+        for table in ("ml_forecasts", "cache_plans", "oracle_jobs", "notifications", "access_log"):
+            assert conn.execute(f"SELECT count(*) AS count FROM {table}").fetchone()["count"] == 0
+
+
 def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
     clean_db: str, manifest_file: Path, tmp_path: Path, verified_forecaster
 ) -> None:
@@ -431,6 +481,14 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
         shap_sum = sum(c["shap_value"] for c in fd["shap_contributions"])
         assert abs((fd["base_value"] + shap_sum) - fd["raw_prediction"]) < 1e-5
         assert fd["shap_additivity_error"] < 1e-5
+        r_demo_default = client.post(
+            "/api/ml/predict",
+            headers=op_hdr,
+            json={"image_id": 1, "mode": "synthetic_demo", "forecast_date": "2026-10-05"},
+        )
+        assert r_demo_default.status_code == 200, r_demo_default.text
+        assert r_demo_default.json()["dataset_image_id"] == 783
+        assert r_demo_default.json()["forecast_id"] == fd["forecast_id"]
 
         # 3) POST /api/ml/predict (live_runtime) isolated from synthetic_demo!
         today_utc = datetime.now(timezone.utc).date()
@@ -468,6 +526,13 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
         ):
             r_bad = client.post("/api/ml/predict", headers=op_hdr, json={"features": bad_feat})
             assert r_bad.status_code == 422, f"Expected 422 for {bad_feat}, got {r_bad.status_code}"
+        r_adhoc = client.post(
+            "/api/ml/predict", headers=op_hdr,
+            json={"features": {"lag1": 1, "lag2": 1, "lag7": 1, "mean7": 1.0, "weekday": 2}},
+        )
+        assert r_adhoc.status_code == 200, r_adhoc.text
+        assert r_adhoc.json()["mode"] == "adhoc_validation"
+        assert r_adhoc.json()["persisted"] is False
 
         # 5) GET /api/ml/predictions and GET /api/ml/predictions/1 + deployment isolation!
         list_demo = client.get("/api/ml/predictions", params={"mode": "synthetic_demo"}).json()

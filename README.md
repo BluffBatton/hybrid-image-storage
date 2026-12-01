@@ -3,9 +3,11 @@
 Навчальний проєкт з дисципліни «Технологія блокчейн та машинне навчання».
 Команда: Данченко Д. О., Пархоменко О. А., група ПЗПІ-23-9.
 
-Зображення зберігатимуться зашифрованими в IPFS і резервному файловому сховищі.
-Ethereum використовуватиметься для реєстрації метаданих, прав доступу, оплат та аудиту кешування.
-Random Forest і LightGBM прогнозуватимуть добовий попит для попереднього заповнення RAM-кешу.
+Зображення зберігаються зашифрованими в IPFS і резервному файловому сховищі.
+Ethereum реєструє метадані, права доступу, оплати та аудит кешування.
+Модель LightGBM прогнозує добовий попит для попереднього заповнення RAM-кешу.
+
+[Рекомендований запуск ЛР №3 у Docker Compose із замороженим ML-пакетом](#запуск-лр-3-у-docker-compose).
 
 ## Поточний стан
 
@@ -17,7 +19,7 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
   - пройшли всі тести й перевірки якості: **58 Mocha-тестів**, **32 Python-тести** (`pytest`), **8 Solidity branch-тестів**, **8 fuzz-тестів** та **4 інваріанти** Foundry, **Line Coverage `100.00%`**, **Branch Coverage `100.00%`**, статичний аналіз **Slither `0.11.6`** (`0 High`, `0` підтверджених вразливостей) та газовий benchmark;
   - підтверджено автоматичний GitHub Actions CI (`.github/workflows/ci.yml`, `OPT-6` — усі 5 jobs `success` у гілці `feature/lab2-blockchain`, run [#46201588169](https://github.com/BluffBatton/hybrid-image-storage/actions/runs/46201588169));
   - **усі три контракти розгорнуто та верифіковано в Ethereum Sepolia (`chainId = 11155111`)**, виконано `seed`, повний 17-кроковий `demo` та аварійний сценарій `pause → replaceOracle → unpause → restoreOracle` (повний протокол у `docs/lab2/sepolia-deployment.md`). Оформлення фінального звіту та обов’язкових скріншотів виконується окремим кроком.
-- **ЛР №3 (у процесі в гілці `feature/lab3-ml`; завершено `LAB3-00..LAB3-08R-CHECKPOINT` і серверний етап `LAB3-09`):** погоджено специфікацію, матрицю вимог, 14-етапний план і дизайн-систему `Hybrid Storage` у `docs/lab3/`; реалізовано ML-конвеєр (`LGBMRegressor / lgbm_11`, `MAE = 0.5824`, `+30.69%` vs baseline, `НФВ-02/НФВ-07: PASS`, 8 графіків, `59` ML-тестів), шар PostgreSQL `18.7` (`backend/db/`, 9 таблиць, `16` DB-тестів), реальний ML-оракул (`oracle/`, `14` тестів), укріплений `RAMCache` + `Cache Planner` + 5-стратегійний симулятор (`backend/cache/`, `16` тестів), а також 25 операцій FastAPI (`LAB3-09`: `backend/api/`, `health`, EIP-191 `auth`, `images` каталог/upload/download/integrity, `ml` + SHAP `OPT-4` API, `cache` analytics/simulation/planner/clear, `oracle` publish/jobs, `audit` reports/verify і Notifications API, OpenAPI `/docs` + `/openapi.json`, 32 API-тести). Браузерний інтерфейс має вісім робочих екранів, TreeSHAP і сповіщення. Попередній наскрізний прогін LAB3-10R пройшов на локальному ізольованому стенді. Ручна перевірка MetaMask і чистий запуск Docker Compose залишаються відкритими. Повний CI ЛР №3 заплановано на `LAB3-12`.
+- **ЛР №3 (гілка `feature/lab3-ml`):** реалізовано й прийнято ML-конвеєр, FastAPI з 25 операціями OpenAPI, PostgreSQL, RAM-кеш, Cache Planner, Oracle, TreeSHAP і сповіщення на восьми екранах Hybrid Storage. Модель `lgbm_11` дала TEST MAE 0,5824, що на 30,69% краще за baseline. У симуляції виграш затримки становить 1,07% за цілі 15%. LAB3-12 завершено після чистого Compose, hosted CI та ручного приймання MetaMask. Подальші зміни й перевірки зафіксовано в журналі. [Журнал ЛР №3](docs/lab3/progress.md)
 
 ## Структура
 
@@ -35,13 +37,13 @@ Random Forest і LightGBM прогнозуватимуть добовий поп
 | `docker/` | Мінімальний Docker Compose для локального PostgreSQL 18 (`docker-compose.postgres.yml`) та скрипт ініціалізації тестової БД |
 | `contracts/` | `ImageRegistry`, `AccessPayment`, `CacheAuditRegistry`, тести Hardhat/Foundry, скрипти `deploy`/`verify`/`benchmark-gas` |
 | `scripts/` | Єдині скрипти `seed_demo.py`, `run_demo.py`, `run_lab3_07_live_suite.py`, `run_lab3_08_demo.py`, `run_lab3_09a_live_check.py`, `run_lab3_09b_live_e2e.py`, `run_lab3_09c_live_e2e.py`, `run_lab3_09d_live_e2e.py` та CI-перевірки порогів (`scripts/ci/`) |
-| `frontend/` | Майбутній браузерний інтерфейс і взаємодія з гаманцем (ЛР №3–4) |
+| `frontend/` | Вебінтерфейс Hybrid Storage і взаємодія з гаманцем (ЛР №3) |
 | `ml/` | Конвеєр підготовки даних, навчання/підбір моделей, калібрування, оцінювання, верифікований інференс із TreeSHAP, `MODEL_CARD.md`, `trusted_artifacts.json` і `59` тестів (`pytest`) |
 | `oracle/` | Реальний ML-оракул ЛР №3 (`reports.py`, `preparation.py`, `service.py`, `14` тестів `test_oracle_service.py`) і незмінний Mock Oracle ЛР №2 (`mock_oracle.py`, `8` тестів `test_mock_oracle.py`) |
 | `docs/lab2/` | Специфікація, журнал, звіти тестів, покриття, безпеки Slither, газу та фазингу ЛР №2 |
 | `docs/lab3/` | Технічна специфікація, матриця вимог, план реалізації, дизайн-система та журнал ЛР №3 |
 | `docs/diagrams/` | Діаграми, експортовані з поточної версії звіту ЛР №1 |
-| `.env.example` | Приклад налаштувань майбутніх сервісів без секретів |
+| `.env.example` | Шаблон локальних налаштувань для нативних сценаріїв |
 
 ## Запуск аналізу у Windows
 
@@ -88,6 +90,8 @@ CSV у комплекті збігаються за SHA-256 з файлами, �
 Файл `requirements-eda.txt` містить діапазони сумісних версій, а не повний зафіксований знімок середовища.
 
 ## Запуск системи ЛР №2 (локальна мережа)
+
+Цей нативний сценарій збережено для відтворення ЛР №2. Для повного запуску ЛР №3 використовуйте [Docker Compose](#запуск-лр-3-у-docker-compose).
 
 ### 1. Встановлення залежностей
 
@@ -145,6 +149,8 @@ npm --prefix contracts run test
 ```
 
 ## Запуск PostgreSQL 18 і тестів БД (ЛР №3, `LAB3-06`)
+
+Цей розділ і наступні нативні рецепти ЛР №3 призначені для запуску окремих компонентів та їхніх тестів.
 
 Мінімальний локальний контейнер PostgreSQL `18` (`postgres:18-alpine`, фактично перевірено `18.7`) із постійним Docker volume (`hybrid_storage_pg18_data`), обмеженням доступу лише на `127.0.0.1` та окремою тестовою БД `image_storage_test`:
 
@@ -288,7 +294,9 @@ docker compose --env-file .env.lab3-compose up --build
 
 ### Дані, повторний запуск і локальний Hardhat
 
-Ізольовані іменовані томи зберігають PostgreSQL, IPFS, холодні копії та ключі файлів, публічний маніфест і окремий локальний ключ оракула. ML-пакет монтується лише для читання. RAMCache порожніє після перезапуску FastAPI. Щоб тимчасово зупинити UI й API зі збереженням активної локальної мережі, використайте `docker compose --env-file .env.lab3-compose stop frontend api`. Для звичайного відновлення використайте `up -d --wait`.
+Ізольовані іменовані томи зберігають PostgreSQL, IPFS, холодні копії та ключі файлів, публічний маніфест і окремий локальний ключ оракула. ML-пакет монтується лише для читання. Для зміни `OPERATOR_ADDRESSES` застосуйте налаштування лише до API через `up -d --wait --no-deps api` із фактичними іменем проєкту й env-файлом. RAM-кеш порожніє після перестворення API. [Команда й перевірка ролі](frontend/README.md#ручна-перевірка-metamask-на-compose)
+
+Щоб тимчасово зупинити UI й API зі збереженням активного Hardhat, використайте `docker compose --env-file .env.lab3-compose stop frontend api`. Якщо Hardhat, PostgreSQL і Kubo працюють, відновіть лише ці два сервіси командою `docker compose --env-file .env.lab3-compose up -d --wait --no-deps api frontend`.
 
 Hardhat втрачає стан після перезапуску свого процесу. FastAPI перевіряє ідентифікатор процесу, квитанції deployment, bytecode і підписанта оракула. Застарілий deployment блокує роботу API. Щоб свідомо створити новий локальний deployment, застосуйте до **того самого** Compose-проєкту:
 
@@ -309,7 +317,7 @@ docker compose --env-file .env.lab3-compose up -d --wait
 - **PostgreSQL не готовий.** Перевірте стан контейнера і відповідність файлу конфігурації тому, з якого він був створений. Заміна пароля в env-файлі не змінює пароль у наявній БД.
 - **Kubo не готовий.** Перевірте стан сервісу `ipfs` та його том. API в контейнері користується `http://ipfs:5001/api/v0`.
 - **Помилка CORS чи MetaMask.** Відкривайте frontend за адресою, що відповідає `LAB3_WEB_PORT`, і використовуйте актуальні RPC URL та chain ID 31337. Для застарілого маніфесту виконайте явну переініціалізацію за інструкцією вище.
-- [Ручна перевірка MetaMask на Compose](frontend/README.md#ручна-перевірка-metamask-на-compose) залишається відкритою. Hosted CI для коміту реалізації LAB3-12 пройшов усі 6 задач для push і pull request. [Докази](docs/lab3/progress.md)
+- Ручне приймання MetaMask завершено. Hosted CI для коміту реалізації LAB3-12 пройшов усі 6 задач для push і pull request. [Інструкція MetaMask](frontend/README.md#ручна-перевірка-metamask-на-compose) · [Результати приймання](docs/lab3/progress.md#закриття-ручного-приймання-metamask-2026-12-01)
 
 ## Розгортання та верифікація в Ethereum Sepolia
 

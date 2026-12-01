@@ -15,6 +15,7 @@ contracts/foundry-cache
 ml/artifacts
 runtime
 materials
+evidence/norton-metamask
 data_local
 LAB3_HANDOVER
 .vscode

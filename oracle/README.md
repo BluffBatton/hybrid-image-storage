@@ -1,9 +1,9 @@
 # Сервіс-оракул (`oracle/`)
 
-> **Поточний стан (`LAB3-ORACLE-CHECKPOINT`):**
+> **Поточний стан:**
 > - **Реалізовано й укріплено реальний ML-оракул ЛР №3** (`oracle/reports.py`, `oracle/preparation.py`, `oracle/service.py`, `oracle/tests/test_oracle_service.py` — `14` тестів, та відтворюваний скрипт `scripts/run_lab3_07_live_suite.py`), що поєднує верифіковану заморожену модель LightGBM `lgbm_11`, PostgreSQL `18.7`, IPFS Kubo `0.43.1` та існуючий контракт `CacheAuditRegistry` на локальній Hardhat Network (`chainId=31337`) без змін Solidity.
 > - **Збережено без змін** заглушку ЛР №2 (`oracle/mock_oracle.py`) та всі 8 її тестів (`oracle/tests/test_mock_oracle.py`).
-> - HTTP-ендпоінти FastAPI, Cache Planner, RAM-кеш, Event Indexer та фронтенд заплановані в наступних етапах (`LAB3-08..LAB3-13`).
+> - Оракул інтегровано з FastAPI, Cache Planner, Event Indexer і фронтендом. Повний стенд запускається через [Docker Compose](../README.md#запуск-лр-3-у-docker-compose). Нативні CLI-команди нижче призначені для окремої перевірки оракула і відтворення ЛР №2.
 
 ## 1. Структура
 
