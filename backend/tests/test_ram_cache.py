@@ -367,6 +367,82 @@ def test_planner_density_ranking_tiebreak_zero_demand_and_nfr03_budget() -> None
     assert by_id[5].should_cache is False and by_id[5].reason == "oversize_gt_capacity"
 
 
+def test_planner_orders_exclusions_and_preserves_scores_and_metadata() -> None:
+    decisions = select_prefetch_candidates(
+        [
+            CandidateScore(4, float("nan"), 0, False, has_full_history=False),
+            CandidateScore(3, 25.0, 101, False, has_full_history=False),
+            CandidateScore(2, 1.0, 50, False, has_full_history=False, forecast_id=42, dataset_image_id=783),
+            CandidateScore(6, 5.0, 50, True),
+            CandidateScore(5, 15.0, 75, False),
+        ],
+        capacity_bytes=100,
+        prefetch_budget_bytes=75,
+    )
+    assert [(d.image_id, d.reason, d.score) for d in decisions] == [
+        (5, "selected_by_density_score", 0.2),
+        (6, "exceeds_capacity", 0.1),
+        (2, "cold_start_insufficient_history", 0.02),
+        (3, "oversize_gt_capacity", 0.0),
+        (4, "zero_predicted_demand", 0.0),
+    ]
+    assert decisions[2].forecast_id == 42 and decisions[2].dataset_image_id == 783
+    assert decisions[4].predicted_count == 0.0
+
+
+def test_planner_prefers_identical_decision_then_uses_undecided_forecast(
+    clean_db: str, verified_forecaster, tmp_path: Path
+) -> None:
+    from backend.db import save_ml_forecast
+
+    png = create_synthetic_png(variant=1)
+    blob, key = encrypt_image(png)
+    save_key(tmp_path / "keys", 1, key)
+    scope = dict(chain_id=LOCAL_CHAIN_ID, deployment_id=DEP_CACHE, registry_address=REG_ADDR)
+    with get_connection(clean_db) as conn:
+        insert_image(
+            conn, **scope, image_id=1, owner_address=OWNER_ADDR, title="Forecast reuse",
+            mime_type="image/png", size_bytes=len(png), encrypted_size_bytes=len(blob),
+            cid="bafkreireuse1", original_hash=sha256_bytes(png).hex(),
+            cold_path=str(tmp_path / "cold" / "bafkreireuse1.enc"), dataset_image_id=783,
+            registered_at=datetime(2026, 9, 20, tzinfo=timezone.utc),
+        )
+
+    plan = dict(
+        **scope, database_url=clean_db, cache=RAMCache(capacity_bytes=len(blob)),
+        forecast_date=date(2026, 10, 5), mode="synthetic_demo", forecaster=verified_forecaster,
+        cold_dir=tmp_path / "cold", keys_dir=tmp_path / "keys", ipfs_cat_fn=lambda _: blob,
+    )
+    first = run_cache_plan_and_prefetch(**plan, explicit_prefetch_budget_bytes=0)
+    original_id = first.decisions[0].forecast_id
+    assert first.decisions[0].should_cache is False
+    with get_connection(clean_db) as conn:
+        row = get_ml_forecast(conn, **scope, forecast_id=original_id)
+        assert row is not None
+        pending = save_ml_forecast(
+            conn, **scope, image_id=1, model_sha256=row["model_sha256"], forecast_date=row["forecast_date"],
+            period_start=row["period_start"], period_end=row["period_end"], mode=row["mode"],
+            feature_source=row["feature_source"], dataset_image_id=row["dataset_image_id"],
+            features=row["features_json"], raw_prediction=row["raw_prediction"],
+            predicted_count=row["predicted_count"], interval_low=row["interval_low"],
+            interval_high=row["interval_high"], nominal_coverage=row["nominal_coverage"],
+            clipped_to_zero=row["clipped_to_zero"], shap_values=row["shap_values_json"],
+            base_value=row["base_value"], should_cache=None,
+        )
+
+    repeat = run_cache_plan_and_prefetch(**plan, explicit_prefetch_budget_bytes=0)
+    assert repeat.decisions[0].forecast_id == original_id
+    selected = run_cache_plan_and_prefetch(**plan, explicit_prefetch_budget_bytes=len(blob))
+    assert selected.decisions[0].forecast_id == pending["forecast_id"]
+    assert selected.items[0]["reused_forecast"] is True
+    assert selected.actual_prefetch_bytes_cached == len(blob)
+    with get_connection(clean_db) as conn:
+        forecasts = list_ml_forecasts(conn, **scope)
+        assert {f["forecast_id"]: f["should_cache"] for f in forecasts} == {
+            original_id: False, pending["forecast_id"]: True,
+        }
+
+
 def test_planner_postgresql_persistence_repeat_prefetch_mode_isolation_and_lru_fallback(
     clean_db: str, verified_forecaster, tmp_path: Path
 ) -> None:

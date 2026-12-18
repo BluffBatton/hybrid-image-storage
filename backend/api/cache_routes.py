@@ -66,24 +66,7 @@ _SIMULATION_CSV_COLUMNS: tuple[str, ...] = (
 
 
 def _stats_to_response(ram_cache: Any) -> RamCacheTelemetryResponse:
-    s = ram_cache.stats()
-    return RamCacheTelemetryResponse(
-        capacity_bytes=s.capacity_bytes,
-        used_bytes=s.used_bytes,
-        reserved_bytes=s.reserved_bytes,
-        available_bytes=s.available_bytes,
-        entry_count=s.entry_count,
-        active_reservations=s.active_reservations,
-        hits=s.hits,
-        misses=s.misses,
-        hit_rate=s.hit_rate,
-        evictions=s.evictions,
-        puts=s.puts,
-        rejected_oversize=s.rejected_oversize,
-        max_used_bytes=s.max_used_bytes,
-        max_total_bytes=s.max_total_bytes,
-        capacity_violations=s.capacity_violations,
-    )
+    return RamCacheTelemetryResponse.model_validate(ram_cache.stats(), from_attributes=True)
 
 
 def _load_or_compute_verified_simulation(config: ApiConfig) -> dict[str, Any]:

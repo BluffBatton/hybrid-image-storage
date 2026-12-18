@@ -43,6 +43,7 @@ from backend.db import (
     get_auth_nonce,
     get_chain_sync_state,
     get_connection,
+    get_completed_user_served_bytes,
     get_daily_user_demand,
     get_image,
     get_latest_cache_plan,
@@ -1421,6 +1422,49 @@ def test_cache_plans_byte_limits_mode_isolation_and_fallback_telemetry(clean_db:
                 fallback_reason=None,
                 items=[],
             )
+
+
+def test_traffic_window_distinguishes_empty_scope_from_partial_day(clean_db: str) -> None:
+    scope = dict(chain_id=CHAIN_LOCAL, deployment_id=DEP_A, registry_address=REG_ADDR_1)
+    day = date(2026, 10, 10)
+    with get_connection(clean_db) as conn:
+        empty = get_completed_user_served_bytes(conn, **scope, before_date=day, lookback_days=7)
+        assert empty["effective_start_date"] is None
+        assert empty["observed_days"] == 0 and empty["daily_bytes"] == {}
+        _seed_image(conn, registered_at=datetime(2026, 10, 9, 0, 1, tzinfo=timezone.utc))
+        partial = get_completed_user_served_bytes(conn, **scope, before_date=day, lookback_days=7)
+        assert partial == {**empty, "effective_start_date": day}
+
+
+@pytest.mark.parametrize("targeted", [False, True])
+def test_oracle_claim_strict_expiry_and_scope(clean_db: str, targeted: bool) -> None:
+    now = datetime(2026, 10, 10, tzinfo=timezone.utc)
+    scope = dict(chain_id=CHAIN_LOCAL, deployment_id=DEP_A, audit_registry_address=AUDIT_ADDR_1)
+    with get_connection(clean_db) as conn:
+        _seed_image(conn)
+        forecast = save_ml_forecast(conn, **_sample_forecast_kwargs(image_id=1))
+        job = enqueue_oracle_job(
+            conn, **scope, forecast_id=forecast["forecast_id"], image_id=1,
+            model_sha256=HASH_MODEL, input_data_hash=HASH_INPUT, max_attempts=2,
+        )["job"]
+        claim = claim_oracle_job_by_id if targeted else claim_next_oracle_job
+        if targeted:
+            scope["job_id"] = job["job_id"]
+        with pytest.raises(QueryValidationError, match="worker_id"):
+            claim(conn, **scope, worker_id="  ", now=now)
+        with pytest.raises(QueryValidationError, match="lease_seconds"):
+            claim(conn, **scope, worker_id="x", lease_seconds=0, now=now)
+        first = claim(conn, **scope, worker_id=" one ", lease_seconds=60, now=now)
+        assert first["claimed_by"] == "one"
+        boundary = now + timedelta(seconds=60)
+        assert claim(conn, **scope, worker_id="two", lease_seconds=60, now=boundary) is None
+        later = boundary + timedelta(microseconds=1)
+        other_scope = {**scope, "deployment_id": DEP_B}
+        assert claim(conn, **other_scope, worker_id="two", lease_seconds=60, now=later) is None
+        second = claim(conn, **scope, worker_id="two", lease_seconds=60, now=later)
+        assert second["job_id"] == first["job_id"] == job["job_id"]
+        assert second["lease_token"] != first["lease_token"]
+        assert second["claimed_at"] == second["updated_at"] == later
 
 
 def test_oracle_jobs_concurrent_idempotency_and_no_double_claim(clean_db: str) -> None:

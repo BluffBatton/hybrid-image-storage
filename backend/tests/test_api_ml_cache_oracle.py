@@ -540,6 +540,16 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
         det = client.get("/api/ml/predictions/1", params={"mode": "synthetic_demo"}).json()
         assert det["forecast_id"] == fd["forecast_id"]
 
+        # Filtering must precede pagination. Detail uses the same newest-first order.
+        latest = client.get("/api/ml/predictions/1").json()
+        first = client.get("/api/ml/predictions", params={"image_id": 1, "limit": 1}).json()
+        second = client.get("/api/ml/predictions", params={"image_id": 1, "limit": 1, "offset": 1}).json()
+        assert first["items"] == [latest]
+        assert latest["forecast_id"] == r_live.json()["forecast_id"]
+        assert second["items"] == [det]
+        assert client.get("/api/ml/predictions", params={"mode": "synthetic_demo", "offset": 1}).json()["items"] == []
+
+
         with TestClient(app_other) as other_client:
             assert other_client.get("/api/ml/predictions").json()["total_returned"] == 0
             assert other_client.get("/api/ml/predictions/1").status_code == 404

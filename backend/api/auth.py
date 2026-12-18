@@ -190,31 +190,26 @@ def verify_session_token(
         raise AuthError("Invalid Bearer token issuer", code="invalid_token")
 
     raw_sub = payload.get("sub")
-    raw_cid = payload.get("cid")
-    raw_dep = payload.get("dep")
+    cid = payload.get("cid")
+    dep = payload.get("dep")
     raw_reg = payload.get("reg")
-    raw_iat = payload.get("iat")
-    raw_exp = payload.get("exp")
-    raw_jti = payload.get("jti")
+    iat_ts = payload.get("iat")
+    exp_ts = payload.get("exp")
+    jti = payload.get("jti")
     if (
         not isinstance(raw_sub, str)
-        or not isinstance(raw_dep, str)
+        or not isinstance(dep, str)
         or not isinstance(raw_reg, str)
-        or not isinstance(raw_jti, str)
-        or type(raw_cid) is not int
-        or type(raw_iat) is not int
-        or type(raw_exp) is not int
+        or not isinstance(jti, str)
+        or type(cid) is not int
+        or type(iat_ts) is not int
+        or type(exp_ts) is not int
     ):
         raise AuthError("Missing or malformed Bearer token claims", code="invalid_token")
 
     try:
         wallet_lower = normalize_eth_address(raw_sub, "sub")
-        cid = raw_cid
-        dep = raw_dep
         reg = normalize_eth_address(raw_reg, "reg")
-        iat_ts = raw_iat
-        exp_ts = raw_exp
-        jti = raw_jti
     except Exception as exc:
         raise AuthError("Missing or malformed Bearer token claims", code="invalid_token") from exc
 
@@ -308,6 +303,13 @@ def resolve_wallet_roles(
     return tuple(roles), is_operator, has_owned
 
 
+def _sign_in_address(wallet_address: str) -> str:
+    try:
+        return normalize_eth_address(wallet_address, "address")
+    except Exception as exc:
+        raise AuthError("Invalid Ethereum wallet address", code="invalid_address", status_code=400) from exc
+
+
 def issue_auth_nonce(
     *,
     wallet_address: str,
@@ -315,10 +317,7 @@ def issue_auth_nonce(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Generate and persist a single-use 5-minute sign-in challenge in auth_nonces."""
-    try:
-        wallet_lower = normalize_eth_address(wallet_address, "address")
-    except Exception as exc:
-        raise AuthError("Invalid Ethereum wallet address", code="invalid_address", status_code=400) from exc
+    wallet_lower = _sign_in_address(wallet_address)
 
     issued_dt = (now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)).replace(
         microsecond=0
@@ -368,10 +367,7 @@ def verify_wallet_signature_and_issue_session(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Verify EIP-191 signature against server-reconstructed message, atomically redeem nonce, issue JWT."""
-    try:
-        wallet_lower = normalize_eth_address(wallet_address, "address")
-    except Exception as exc:
-        raise AuthError("Invalid Ethereum wallet address", code="invalid_address", status_code=400) from exc
+    wallet_lower = _sign_in_address(wallet_address)
 
     cleaned_nonce = nonce.strip()
     cleaned_sig = signature.strip()

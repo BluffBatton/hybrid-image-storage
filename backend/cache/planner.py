@@ -30,12 +30,12 @@ import struct
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.cache.ram_cache import CacheKey, RAMCache, SizeMismatchError
+from backend.cache.ram_cache import CacheKey, CacheReservation, RAMCache, SizeMismatchError
 from backend.crypto_storage import (
     HEADER_AAD,
     MIN_ENCRYPTED_SIZE,
@@ -63,7 +63,6 @@ from backend.db.queries import (
     normalize_uint256,
 )
 from backend.image_flow import IntegrityMismatchError
-from backend.ipfs_client import IpfsError
 from ml.config import DEFAULT_ARTIFACTS_DIR, DEFAULT_TRUSTED_MANIFEST_PATH, REPO_ROOT
 from ml.inference import DemandForecaster, features_equal
 from oracle.preparation import (
@@ -185,6 +184,32 @@ def compute_planned_prefetch_budget_bytes(
     return min(max(0, raw_budget), capacity_bytes), "trailing_completed_user_traffic"
 
 
+def _candidate_decision(
+    candidate: CandidateScore,
+    reason: str,
+    *,
+    action: str = "skip_not_selected",
+    score: float | None = None,
+) -> PlannedCandidateDecision:
+    return PlannedCandidateDecision(
+        image_id=candidate.image_id,
+        forecast_id=candidate.forecast_id,
+        predicted_count=float(candidate.predicted_count),
+        encrypted_size_bytes=candidate.encrypted_size_bytes,
+        score=candidate.score if score is None else score,
+        should_cache=action != "skip_not_selected",
+        action=action,
+        reason=reason,
+        already_cached=candidate.already_cached,
+        has_full_history=candidate.has_full_history,
+        cid=candidate.cid,
+        cold_path=candidate.cold_path,
+        original_hash=candidate.original_hash,
+        dataset_image_id=candidate.dataset_image_id,
+        stratum=candidate.stratum,
+    )
+
+
 def select_prefetch_candidates(
     candidates: Sequence[CandidateScore],
     *,
@@ -213,69 +238,15 @@ def select_prefetch_candidates(
 
     for c in candidates:
         if not math.isfinite(c.predicted_count) or c.predicted_count <= 0.0:
-            ineligible_decisions.append(
-                PlannedCandidateDecision(
-                    image_id=c.image_id,
-                    forecast_id=c.forecast_id,
-                    predicted_count=max(0.0, float(c.predicted_count)) if math.isfinite(c.predicted_count) else 0.0,
-                    encrypted_size_bytes=c.encrypted_size_bytes,
-                    score=0.0,
-                    should_cache=False,
-                    action="skip_not_selected",
-                    reason="zero_predicted_demand",
-                    already_cached=c.already_cached,
-                    has_full_history=c.has_full_history,
-                    cid=c.cid,
-                    cold_path=c.cold_path,
-                    original_hash=c.original_hash,
-                    dataset_image_id=c.dataset_image_id,
-                    stratum=c.stratum,
-                )
-            )
+            decision = _candidate_decision(replace(c, predicted_count=0.0), "zero_predicted_demand", score=0.0)
+        elif c.encrypted_size_bytes <= 0 or c.encrypted_size_bytes > capacity_bytes:
+            decision = _candidate_decision(c, "oversize_gt_capacity", score=0.0)
+        elif require_full_history and not c.has_full_history:
+            decision = _candidate_decision(c, "cold_start_insufficient_history")
+        else:
+            eligible.append(c)
             continue
-        if c.encrypted_size_bytes <= 0 or c.encrypted_size_bytes > capacity_bytes:
-            ineligible_decisions.append(
-                PlannedCandidateDecision(
-                    image_id=c.image_id,
-                    forecast_id=c.forecast_id,
-                    predicted_count=float(c.predicted_count),
-                    encrypted_size_bytes=c.encrypted_size_bytes,
-                    score=0.0,
-                    should_cache=False,
-                    action="skip_not_selected",
-                    reason="oversize_gt_capacity",
-                    already_cached=c.already_cached,
-                    has_full_history=c.has_full_history,
-                    cid=c.cid,
-                    cold_path=c.cold_path,
-                    original_hash=c.original_hash,
-                    dataset_image_id=c.dataset_image_id,
-                    stratum=c.stratum,
-                )
-            )
-            continue
-        if require_full_history and not c.has_full_history:
-            ineligible_decisions.append(
-                PlannedCandidateDecision(
-                    image_id=c.image_id,
-                    forecast_id=c.forecast_id,
-                    predicted_count=float(c.predicted_count),
-                    encrypted_size_bytes=c.encrypted_size_bytes,
-                    score=c.score,
-                    should_cache=False,
-                    action="skip_not_selected",
-                    reason="cold_start_insufficient_history",
-                    already_cached=c.already_cached,
-                    has_full_history=c.has_full_history,
-                    cid=c.cid,
-                    cold_path=c.cold_path,
-                    original_hash=c.original_hash,
-                    dataset_image_id=c.dataset_image_id,
-                    stratum=c.stratum,
-                )
-            )
-            continue
-        eligible.append(c)
+        ineligible_decisions.append(decision)
 
     # Deterministic utility-density ordering with strict tie-breaking.
     eligible.sort(
@@ -293,92 +264,17 @@ def select_prefetch_candidates(
 
     for c in eligible:
         if planned_residency_bytes + c.encrypted_size_bytes > capacity_bytes:
-            decisions.append(
-                PlannedCandidateDecision(
-                    image_id=c.image_id,
-                    forecast_id=c.forecast_id,
-                    predicted_count=float(c.predicted_count),
-                    encrypted_size_bytes=c.encrypted_size_bytes,
-                    score=c.score,
-                    should_cache=False,
-                    action="skip_not_selected",
-                    reason="exceeds_capacity",
-                    already_cached=c.already_cached,
-                    has_full_history=c.has_full_history,
-                    cid=c.cid,
-                    cold_path=c.cold_path,
-                    original_hash=c.original_hash,
-                    dataset_image_id=c.dataset_image_id,
-                    stratum=c.stratum,
-                )
-            )
-            continue
-
-        if c.already_cached:
-            planned_residency_bytes += c.encrypted_size_bytes
-            decisions.append(
-                PlannedCandidateDecision(
-                    image_id=c.image_id,
-                    forecast_id=c.forecast_id,
-                    predicted_count=float(c.predicted_count),
-                    encrypted_size_bytes=c.encrypted_size_bytes,
-                    score=c.score,
-                    should_cache=True,
-                    action="skip_already_cached",
-                    reason="already_in_ram_cache",
-                    already_cached=True,
-                    has_full_history=c.has_full_history,
-                    cid=c.cid,
-                    cold_path=c.cold_path,
-                    original_hash=c.original_hash,
-                    dataset_image_id=c.dataset_image_id,
-                    stratum=c.stratum,
-                )
-            )
-            continue
-
-        if c.encrypted_size_bytes <= remaining_prefetch_budget:
-            planned_residency_bytes += c.encrypted_size_bytes
+            decision = _candidate_decision(c, "exceeds_capacity")
+        elif c.already_cached:
+            decision = _candidate_decision(c, "already_in_ram_cache", action="skip_already_cached")
+        elif c.encrypted_size_bytes <= remaining_prefetch_budget:
             remaining_prefetch_budget -= c.encrypted_size_bytes
-            decisions.append(
-                PlannedCandidateDecision(
-                    image_id=c.image_id,
-                    forecast_id=c.forecast_id,
-                    predicted_count=float(c.predicted_count),
-                    encrypted_size_bytes=c.encrypted_size_bytes,
-                    score=c.score,
-                    should_cache=True,
-                    action="prefetch",
-                    reason="selected_by_density_score",
-                    already_cached=False,
-                    has_full_history=c.has_full_history,
-                    cid=c.cid,
-                    cold_path=c.cold_path,
-                    original_hash=c.original_hash,
-                    dataset_image_id=c.dataset_image_id,
-                    stratum=c.stratum,
-                )
-            )
+            decision = _candidate_decision(c, "selected_by_density_score", action="prefetch")
         else:
-            decisions.append(
-                PlannedCandidateDecision(
-                    image_id=c.image_id,
-                    forecast_id=c.forecast_id,
-                    predicted_count=float(c.predicted_count),
-                    encrypted_size_bytes=c.encrypted_size_bytes,
-                    score=c.score,
-                    should_cache=False,
-                    action="skip_not_selected",
-                    reason="exceeds_prefetch_budget",
-                    already_cached=False,
-                    has_full_history=c.has_full_history,
-                    cid=c.cid,
-                    cold_path=c.cold_path,
-                    original_hash=c.original_hash,
-                    dataset_image_id=c.dataset_image_id,
-                    stratum=c.stratum,
-                )
-            )
+            decision = _candidate_decision(c, "exceeds_prefetch_budget")
+        if decision.should_cache:
+            planned_residency_bytes += c.encrypted_size_bytes
+        decisions.append(decision)
 
     ineligible_decisions.sort(key=lambda d: int(d.image_id))
     return decisions + ineligible_decisions
@@ -481,6 +377,83 @@ def _verify_forecaster_sha256(
     return candidate
 
 
+def _matching_forecast(
+    rows: Sequence[dict[str, Any]],
+    prepared: dict[str, Any],
+    model_sha256: str,
+    should_cache: bool,
+) -> dict[str, Any] | None:
+    """Prefer the newest identical decision, even if a newer row is still undecided."""
+    decided = undecided = None
+    for row in rows:
+        if (
+            str(row["model_sha256"]) != model_sha256
+            or str(row["feature_source"]) != prepared["feature_source"]
+            or row["dataset_image_id"] != prepared["resolved_ds_id"]
+            or not features_equal(row["features_json"], prepared["features"])
+        ):
+            continue
+        if row["should_cache"] == should_cache and decided is None:
+            decided = row
+        elif row["should_cache"] is None and undecided is None:
+            undecided = row
+    return decided if decided is not None else undecided
+
+
+def _transfer_reserved(
+    dec: PlannedCandidateDecision,
+    item: dict[str, Any],
+    *,
+    cache: RAMCache,
+    reservation: CacheReservation,
+    ipfs_cat_fn: Callable[[str], bytes],
+    cold_dir: Path,
+    verify_ciphertext: Callable[[int, bytes, str], None],
+) -> None:
+    """Fill transfer diagnostics while the reservation guard owns cleanup on failure."""
+    fetched_bytes = 0
+    failure_basis = "conservative_expected_size_upper_bound"
+    try:
+        if not dec.cid or not dec.original_hash:
+            raise CachePlannerError(
+                f"Candidate image #{dec.image_id} is missing cid or original_hash for verified prefetch"
+            )
+        try:
+            data = ipfs_cat_fn(dec.cid)
+            item["source"] = "ipfs"
+        except Exception as ipfs_exc:
+            LOGGER.debug(
+                "Prefetch IPFS miss/error for image %s (%s); trying cold storage",
+                dec.image_id,
+                ipfs_exc,
+            )
+            data = _load_cold_for_image(cold_dir, dec.cid, dec.cold_path)
+            item["source"] = "cold_storage"
+
+        fetched_bytes = len(data)
+        item["bytes_transferred"] = fetched_bytes
+        failure_basis = "conservative_rejected_payload_upper_bound"
+        if fetched_bytes <= MIN_ENCRYPTED_SIZE or not data.startswith(HEADER_AAD):
+            raise IntegrityMismatchError(f"Encrypted blob for image {dec.image_id} failed HIMG header check")
+        if fetched_bytes != dec.encrypted_size_bytes:
+            failure_basis = "conservative_size_mismatch_upper_bound"
+            raise SizeMismatchError(
+                f"Actual encrypted size ({fetched_bytes} B) != catalog encrypted_size_bytes ({dec.encrypted_size_bytes} B)"
+            )
+
+        verify_ciphertext(dec.image_id, data, dec.original_hash)
+        cache.commit_reservation(reservation, data)
+    except Exception as exc:
+        item["transfer_status"] = "failed"
+        item["error"] = str(exc)[:500]
+        item["budget_charged_bytes"] = max(dec.encrypted_size_bytes, fetched_bytes)
+        item["accounting_basis"] = failure_basis
+    else:
+        item["transfer_status"] = "prefetched"
+        item["budget_charged_bytes"] = fetched_bytes
+        item["accounting_basis"] = "exact_verified_encrypted_bytes"
+
+
 def run_cache_plan_and_prefetch(
     *,
     database_url: str,
@@ -522,9 +495,11 @@ def run_cache_plan_and_prefetch(
     - Re-planning the same date reuses exact matching ``ml_forecasts`` rows rather than mutating
       published decisions or creating duplicate forecasts solely to republish.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    scope: dict[str, Any] = {
+        "chain_id": normalize_uint256(chain_id, "chain_id"),
+        "deployment_id": normalize_deployment_id(deployment_id),
+        "registry_address": normalize_eth_address(registry_address, "registry_address"),
+    }
     if mode not in {"live_runtime", "synthetic_demo"}:
         raise CachePlannerError(f"Unsupported mode '{mode}'; expected 'live_runtime' or 'synthetic_demo'")
 
@@ -542,9 +517,7 @@ def run_cache_plan_and_prefetch(
 
     with _daily_budget_advisory_lock(
         database_url,
-        chain_id=cid_num,
-        deployment_id=dep,
-        registry_address=reg,
+        **scope,
         mode=mode,
         forecast_date=forecast_date,
     ):
@@ -552,27 +525,17 @@ def run_cache_plan_and_prefetch(
         with get_connection(database_url) as conn:
             traffic = get_completed_user_served_bytes(
                 conn,
-                chain_id=cid_num,
-                deployment_id=dep,
-                registry_address=reg,
+                **scope,
                 before_date=forecast_date,
                 lookback_days=traffic_lookback_days,
             )
             prior_usage = get_daily_prefetch_budget_usage(
                 conn,
-                chain_id=cid_num,
-                deployment_id=dep,
-                registry_address=reg,
+                **scope,
                 mode=mode,
                 forecast_date=forecast_date,
             )
-            catalog = list_images(
-                conn,
-                chain_id=cid_num,
-                deployment_id=dep,
-                registry_address=reg,
-                limit=10_000,
-            )
+            catalog = list_images(conn, **scope, limit=10_000)
 
         daily_budget_cap, budget_source = compute_planned_prefetch_budget_bytes(
             capacity_bytes=capacity_bytes,
@@ -583,42 +546,49 @@ def run_cache_plan_and_prefetch(
         previously_consumed_bytes = int(prior_usage["consumed_bytes"])
         remaining_daily_budget = max(0, daily_budget_cap - previously_consumed_bytes)
 
-        def _record_fallback(reason: str) -> CachePlanExecutionResult:
-            LOGGER.warning("Cache Planner falling back to reactive LRU: %s", reason)
+        # A model or inference failure finishes the plan before any decisions or transfers.
+        decisions: list[PlannedCandidateDecision] = []
+        plan_items: list[dict[str, Any]] = []
+        actual_transferred_bytes = 0
+        actual_charged_bytes = 0
+        actual_cached_bytes = 0
+
+        def _record_plan(model_sha256: str | None, fallback_reason: str | None = None) -> CachePlanExecutionResult:
+            fallback = fallback_reason is not None
+            if fallback:
+                LOGGER.warning("Cache Planner falling back to reactive LRU: %s", fallback_reason)
             with get_connection(database_url) as conn:
                 plan_row = save_cache_plan(
                     conn,
-                    chain_id=cid_num,
-                    deployment_id=dep,
-                    registry_address=reg,
+                    **scope,
                     mode=mode,
-                    model_sha256=None,
+                    model_sha256=model_sha256,
                     forecast_date=forecast_date,
                     capacity_bytes=capacity_bytes,
                     prefetch_budget_bytes=remaining_daily_budget,
-                    status="fallback_lru",
-                    fallback_mode=True,
-                    fallback_reason=reason[:1000],
-                    items=[],
+                    status="fallback_lru" if fallback else "completed",
+                    fallback_mode=fallback,
+                    fallback_reason=fallback_reason[:1000] if fallback_reason is not None else None,
+                    items=plan_items,
                 )
             return CachePlanExecutionResult(
                 plan_row=plan_row,
                 mode=mode,
                 forecast_date=forecast_date,
-                model_sha256=None,
-                fallback_mode=True,
-                fallback_reason=reason,
+                model_sha256=model_sha256,
+                fallback_mode=fallback,
+                fallback_reason=fallback_reason,
                 capacity_bytes=capacity_bytes,
                 planned_prefetch_budget_bytes=remaining_daily_budget,
                 budget_source=budget_source,
                 trailing_avg_daily_user_bytes=float(traffic["avg_daily_user_bytes"]),
-                actual_prefetch_bytes_transferred=0,
-                actual_prefetch_bytes_cached=0,
-                decisions=(),
-                items=(),
+                actual_prefetch_bytes_transferred=actual_transferred_bytes,
+                actual_prefetch_bytes_cached=actual_cached_bytes,
+                decisions=tuple(decisions),
+                items=tuple(plan_items),
                 daily_budget_cap_bytes=daily_budget_cap,
                 daily_budget_previously_consumed_bytes=previously_consumed_bytes,
-                actual_prefetch_bytes_charged=0,
+                actual_prefetch_bytes_charged=actual_charged_bytes,
             )
 
         # 2. Load & SHA-256 verify frozen production LightGBM model on ALL loading paths.
@@ -634,7 +604,7 @@ def run_cache_plan_and_prefetch(
                     expected_model_sha256=expected_model_sha256,
                 )
         except Exception as exc:
-            return _record_fallback(f"ML model unavailable or SHA-256 verification failed: {exc}")
+            return _record_plan(None, f"ML model unavailable or SHA-256 verification failed: {exc}")
 
         # 3. Extract features, run inference (keeping candidate metadata; persist/reuse after selection).
         period_start_dt, period_end_dt, _, _ = date_to_utc_period_bounds(forecast_date)
@@ -663,9 +633,7 @@ def run_cache_plan_and_prefetch(
                     else:
                         live_info = build_live_ml_features(
                             conn,
-                            chain_id=cid_num,
-                            deployment_id=dep,
-                            registry_address=reg,
+                            **scope,
                             image_id=img_id,
                             forecast_date=forecast_date,
                             now=ts,
@@ -683,12 +651,7 @@ def run_cache_plan_and_prefetch(
                         }
 
                     pred = active_forecaster.predict_one(features, include_interval=True, include_shap=True)
-                    key = CacheKey(
-                        chain_id=cid_num,
-                        deployment_id=dep,
-                        registry_address=reg,
-                        image_id=img_id,
-                    )
+                    key = CacheKey(**scope, image_id=img_id)
                     prepared_by_image[img_id] = {
                         "features": features,
                         "feature_source": feature_source,
@@ -712,7 +675,7 @@ def run_cache_plan_and_prefetch(
                         )
                     )
         except Exception as exc:
-            return _record_fallback(f"ML inference or feature preparation failed: {exc}")
+            return _record_plan(None, f"ML inference or feature preparation failed: {exc}")
 
         # 4. Run deterministic ranking & selection within remaining_daily_budget.
         raw_decisions = select_prefetch_candidates(
@@ -723,56 +686,27 @@ def run_cache_plan_and_prefetch(
         )
 
         # Persist or cleanly reuse matching ml_forecasts rows without mutating published decisions.
-        decisions: list[PlannedCandidateDecision] = []
         reused_forecast_ids: set[int] = set()
         with get_connection(database_url) as conn:
             for dec in raw_decisions:
                 prep = prepared_by_image[dec.image_id]
                 existing_rows = list_ml_forecasts(
                     conn,
-                    chain_id=cid_num,
-                    deployment_id=dep,
-                    registry_address=reg,
+                    **scope,
                     mode=mode,
                     image_id=dec.image_id,
                     forecast_date=forecast_date,
                     limit=50,
                 )
-                matching_same_decision: dict[str, Any] | None = None
-                matching_undecided: dict[str, Any] | None = None
-                for row in existing_rows:
-                    if (
-                        str(row["model_sha256"]) == active_forecaster.model_sha256
-                        and str(row["feature_source"]) == prep["feature_source"]
-                        and row["dataset_image_id"] == prep["resolved_ds_id"]
-                        and features_equal(row["features_json"], prep["features"])
-                    ):
-                        if row["should_cache"] == dec.should_cache and matching_same_decision is None:
-                            matching_same_decision = row
-                        elif row["should_cache"] is None and matching_undecided is None:
-                            matching_undecided = row
-
-                if matching_same_decision is not None:
-                    fc_id = int(matching_same_decision["forecast_id"])
-                    reused_forecast_ids.add(fc_id)
-                elif matching_undecided is not None:
-                    fc_id = int(matching_undecided["forecast_id"])
-                    update_ml_forecast_should_cache(
-                        conn,
-                        forecast_id=fc_id,
-                        chain_id=cid_num,
-                        deployment_id=dep,
-                        registry_address=reg,
-                        should_cache=dec.should_cache,
-                    )
+                match = _matching_forecast(existing_rows, prep, active_forecaster.model_sha256, dec.should_cache)
+                if match is not None:
+                    fc_id = int(match["forecast_id"])
                     reused_forecast_ids.add(fc_id)
                 else:
                     pred = prep["pred"]
                     fc_row = save_ml_forecast(
                         conn,
-                        chain_id=cid_num,
-                        deployment_id=dep,
-                        registry_address=reg,
+                        **scope,
                         image_id=dec.image_id,
                         model_sha256=active_forecaster.model_sha256,
                         forecast_date=forecast_date,
@@ -793,62 +727,24 @@ def run_cache_plan_and_prefetch(
                         should_cache=None,
                     )
                     fc_id = int(fc_row["forecast_id"])
+
+                if match is None or match["should_cache"] is None:
                     update_ml_forecast_should_cache(
                         conn,
                         forecast_id=fc_id,
-                        chain_id=cid_num,
-                        deployment_id=dep,
-                        registry_address=reg,
+                        **scope,
                         should_cache=dec.should_cache,
                     )
 
-                decisions.append(
-                    PlannedCandidateDecision(
-                        image_id=dec.image_id,
-                        forecast_id=fc_id,
-                        predicted_count=dec.predicted_count,
-                        encrypted_size_bytes=dec.encrypted_size_bytes,
-                        score=dec.score,
-                        should_cache=dec.should_cache,
-                        action=dec.action,
-                        reason=dec.reason,
-                        already_cached=dec.already_cached,
-                        has_full_history=dec.has_full_history,
-                        cid=dec.cid,
-                        cold_path=dec.cold_path,
-                        original_hash=dec.original_hash,
-                        dataset_image_id=dec.dataset_image_id,
-                        stratum=dec.stratum,
-                        history_metadata=prep["history_metadata"],
-                    )
-                )
+                decisions.append(replace(dec, forecast_id=fc_id, history_metadata=prep["history_metadata"]))
 
         # 5. Protect selected resident objects during predictive plan execution (fixes A/B/C defect
         #    while keeping standard reactive LRU for normal user requests).
-        selected_keys = frozenset(
-            CacheKey(
-                chain_id=cid_num,
-                deployment_id=dep,
-                registry_address=reg,
-                image_id=d.image_id,
-            )
-            for d in decisions
-            if d.should_cache
-        )
-
-        actual_transferred_bytes = 0
-        actual_charged_bytes = 0
-        actual_cached_bytes = 0
-        plan_items: list[dict[str, Any]] = []
+        selected_keys = frozenset(CacheKey(**scope, image_id=d.image_id) for d in decisions if d.should_cache)
 
         for dec in decisions:
-            key = CacheKey(
-                chain_id=cid_num,
-                deployment_id=dep,
-                registry_address=reg,
-                image_id=dec.image_id,
-            )
-            base_item: dict[str, Any] = {
+            key = CacheKey(**scope, image_id=dec.image_id)
+            item: dict[str, Any] = {
                 "image_id": dec.image_id,
                 "forecast_id": dec.forecast_id,
                 "reused_forecast": dec.forecast_id in reused_forecast_ids,
@@ -868,178 +764,66 @@ def run_cache_plan_and_prefetch(
                 "in_ram_cache_after": False,
             }
             if dec.history_metadata is not None:
-                base_item["history_metadata"] = dict(dec.history_metadata)
+                item["history_metadata"] = dict(dec.history_metadata)
 
-            if dec.action == "skip_already_cached":
-                base_item["transfer_status"] = "skipped_already_cached"
-                base_item["source"] = "ram_cache"
-                plan_items.append(base_item)
+            plan_items.append(item)
+            if dec.action == "skip_already_cached" or (dec.action == "prefetch" and cache.contains(key)):
+                item["transfer_status"] = "skipped_already_cached"
+                item["source"] = "ram_cache"
                 continue
-
             if dec.action != "prefetch":
-                plan_items.append(base_item)
                 continue
-
-            if cache.contains(key):
-                base_item["transfer_status"] = "skipped_already_cached"
-                base_item["source"] = "ram_cache"
-                plan_items.append(base_item)
-                continue
-
             if actual_charged_bytes + dec.encrypted_size_bytes > remaining_daily_budget:
-                base_item["transfer_status"] = "skipped_budget_exhausted"
-                plan_items.append(base_item)
+                item["transfer_status"] = "skipped_budget_exhausted"
                 continue
 
             t0 = time.perf_counter()
-            source_used = "none"
-            fetched_bytes = 0
-            charged_bytes = 0
-            accounting_basis = "none"
-            status_str = "error"
-            err_detail: str | None = None
-
             with cache.reservation_guard(
                 key,
                 dec.encrypted_size_bytes,
                 protected_keys=selected_keys,
             ) as outcome:
                 if outcome.status != "reserved" or outcome.reservation is None:
-                    base_item["transfer_status"] = f"skipped_{outcome.status}"
-                    plan_items.append(base_item)
+                    item["transfer_status"] = f"skipped_{outcome.status}"
                     continue
 
-                reservation = outcome.reservation
-                try:
-                    if not dec.cid or not dec.original_hash:
-                        raise CachePlannerError(
-                            f"Candidate image #{dec.image_id} is missing cid or original_hash for verified prefetch"
-                        )
-                    try:
-                        data = ipfs_cat_fn(dec.cid)
-                        source_used = "ipfs"
-                    except (IpfsError, Exception) as ipfs_exc:
-                        LOGGER.debug(
-                            "Prefetch IPFS miss/error for image %s (%s); trying cold storage",
-                            dec.image_id,
-                            ipfs_exc,
-                        )
-                        data = _load_cold_for_image(cold_dir, dec.cid, dec.cold_path)
-                        source_used = "cold_storage"
+                _transfer_reserved(
+                    dec,
+                    item,
+                    cache=cache,
+                    reservation=outcome.reservation,
+                    ipfs_cat_fn=ipfs_cat_fn,
+                    cold_dir=cold_dir,
+                    verify_ciphertext=effective_verifier,
+                )
 
-                    fetched_bytes = len(data)
-                    actual_transferred_bytes += fetched_bytes
-
-                    if len(data) <= MIN_ENCRYPTED_SIZE or not data.startswith(HEADER_AAD):
-                        charged_bytes = max(dec.encrypted_size_bytes, fetched_bytes)
-                        accounting_basis = "conservative_rejected_payload_upper_bound"
-                        raise IntegrityMismatchError(
-                            f"Encrypted blob for image {dec.image_id} failed HIMG header check"
-                        )
-                    if len(data) != dec.encrypted_size_bytes:
-                        charged_bytes = max(dec.encrypted_size_bytes, fetched_bytes)
-                        accounting_basis = "conservative_size_mismatch_upper_bound"
-                        raise SizeMismatchError(
-                            f"Actual encrypted size ({len(data)} B) != catalog encrypted_size_bytes ({dec.encrypted_size_bytes} B)"
-                        )
-
-                    # Mandatory AES-256-GCM + original SHA-256 verification BEFORE commit_reservation!
-                    effective_verifier(dec.image_id, data, dec.original_hash)
-
-                    cache.commit_reservation(reservation, data)
-                    charged_bytes = fetched_bytes
-                    accounting_basis = "exact_verified_encrypted_bytes"
-                    actual_cached_bytes += fetched_bytes
-                    status_str = "success"
-                except Exception as exc:
-                    err_detail = str(exc)
-                    status_str = "error"
-                    if charged_bytes == 0:
-                        # Conservative upper-bound accounting when exact partial network transfer is unknown.
-                        charged_bytes = max(dec.encrypted_size_bytes, fetched_bytes)
-                        accounting_basis = (
-                            "conservative_rejected_payload_upper_bound"
-                            if fetched_bytes > 0
-                            else "conservative_expected_size_upper_bound"
-                        )
-                    # reservation_guard's finally guarantees release if commit_reservation did not consume it!
-
-            actual_charged_bytes += charged_bytes
+            success = item["transfer_status"] == "prefetched"
+            actual_transferred_bytes += item["bytes_transferred"]
+            actual_charged_bytes += item["budget_charged_bytes"]
+            if success:
+                actual_cached_bytes += item["bytes_transferred"]
             elapsed_ms = max(0, int(round((time.perf_counter() - t0) * 1000.0)))
-            log_source = source_used if status_str == "success" else "none"
-            log_bytes = fetched_bytes if status_str == "success" else 0
+            item["duration_ms"] = elapsed_ms
             with get_connection(database_url) as conn:
                 record_access_log(
                     conn,
-                    chain_id=cid_num,
-                    deployment_id=dep,
-                    registry_address=reg,
+                    **scope,
                     image_id=dec.image_id,
                     requester_address=None,
                     request_type="prefetch",
-                    status=status_str,
-                    source=log_source,
+                    status="success" if success else "error",
+                    source=item["source"] if success else "none",
                     duration_ms=elapsed_ms,
-                    bytes_served=log_bytes,
+                    bytes_served=item["bytes_transferred"] if success else 0,
                     timestamp=ts,
                 )
 
-            base_item["transfer_status"] = "prefetched" if status_str == "success" else "failed"
-            base_item["source"] = source_used
-            base_item["bytes_transferred"] = fetched_bytes
-            base_item["budget_charged_bytes"] = charged_bytes
-            base_item["accounting_basis"] = accounting_basis
-            base_item["duration_ms"] = elapsed_ms
-            if err_detail is not None:
-                base_item["error"] = err_detail[:500]
-            plan_items.append(base_item)
-
         # Record final actual RAM residency separately from planned should_cache / transfer_status.
         for item in plan_items:
-            item_key = CacheKey(
-                chain_id=cid_num,
-                deployment_id=dep,
-                registry_address=reg,
-                image_id=int(item["image_id"]),
-            )
+            item_key = CacheKey(**scope, image_id=int(item["image_id"]))
             item["in_ram_cache_after"] = cache.contains(item_key)
 
-        with get_connection(database_url) as conn:
-            plan_row = save_cache_plan(
-                conn,
-                chain_id=cid_num,
-                deployment_id=dep,
-                registry_address=reg,
-                mode=mode,
-                model_sha256=active_forecaster.model_sha256,
-                forecast_date=forecast_date,
-                capacity_bytes=capacity_bytes,
-                prefetch_budget_bytes=remaining_daily_budget,
-                status="completed",
-                fallback_mode=False,
-                fallback_reason=None,
-                items=plan_items,
-            )
-
-        return CachePlanExecutionResult(
-            plan_row=plan_row,
-            mode=mode,
-            forecast_date=forecast_date,
-            model_sha256=active_forecaster.model_sha256,
-            fallback_mode=False,
-            fallback_reason=None,
-            capacity_bytes=capacity_bytes,
-            planned_prefetch_budget_bytes=remaining_daily_budget,
-            budget_source=budget_source,
-            trailing_avg_daily_user_bytes=float(traffic["avg_daily_user_bytes"]),
-            actual_prefetch_bytes_transferred=actual_transferred_bytes,
-            actual_prefetch_bytes_cached=actual_cached_bytes,
-            decisions=tuple(decisions),
-            items=tuple(plan_items),
-            daily_budget_cap_bytes=daily_budget_cap,
-            daily_budget_previously_consumed_bytes=previously_consumed_bytes,
-            actual_prefetch_bytes_charged=actual_charged_bytes,
-        )
+        return _record_plan(active_forecaster.model_sha256)
 
 
 def publish_planner_decision_via_oracle(

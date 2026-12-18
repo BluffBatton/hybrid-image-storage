@@ -51,11 +51,17 @@ def sha256_hex(data: bytes) -> str:
     return "0x" + hashlib.sha256(data).hexdigest()
 
 
-def verify_sha256(data: bytes, expected_hash: bytes) -> bool:
-    """Compare SHA-256(data) against expected_hash in constant time."""
+def check_sha256(data: bytes, expected_hash: bytes) -> tuple[bytes, bool]:
+    """Return the digest and its constant-time comparison for delivery diagnostics."""
     if len(expected_hash) != 32:
         raise ValueError("expected_hash must be exactly 32 bytes")
-    return hmac.compare_digest(sha256_bytes(data), expected_hash)
+    digest = sha256_bytes(data)
+    return digest, hmac.compare_digest(digest, expected_hash)
+
+
+def verify_sha256(data: bytes, expected_hash: bytes) -> bool:
+    """Compare SHA-256(data) against expected_hash in constant time."""
+    return check_sha256(data, expected_hash)[1]
 
 
 def generate_aes_key() -> bytes:

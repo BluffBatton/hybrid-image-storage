@@ -29,7 +29,7 @@ import json
 import math
 from collections import deque
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -568,29 +568,12 @@ def run_strategy_simulation(
         lat_pass = improv_pct >= NFR03_MIN_LATENCY_REDUCTION_PCT
         ovh_pass = r.prefetch_bytes_ratio <= NFR03_MAX_PREFETCH_OVERHEAD_RATIO
         final_results.append(
-            StrategySimulationMetrics(
-                strategy_id=r.strategy_id,
-                display_name=r.display_name,
-                model_id=r.model_id,
-                user_requests=r.user_requests,
-                cache_hits=r.cache_hits,
-                cache_misses=r.cache_misses,
-                hit_rate=r.hit_rate,
-                avg_latency_ms=r.avg_latency_ms,
-                p95_latency_ms=r.p95_latency_ms,
-                user_served_bytes=r.user_served_bytes,
-                planned_prefetch_budget_total_bytes=r.planned_prefetch_budget_total_bytes,
-                prefetch_bytes=r.prefetch_bytes,
-                prefetch_bytes_ratio=r.prefetch_bytes_ratio,
-                evictions=r.evictions,
-                max_used_bytes=r.max_used_bytes,
-                max_total_bytes=r.max_total_bytes,
-                capacity_violations=r.capacity_violations,
+            replace(
+                r,
                 latency_improvement_vs_lru_pct=improv_pct,
                 nfr03_latency_pass=lat_pass,
                 nfr03_overhead_pass=ovh_pass,
                 nfr03_pass=(lat_pass and ovh_pass),
-                nfr04_pass=r.nfr04_pass,
             )
         )
 

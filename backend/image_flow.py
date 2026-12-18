@@ -14,7 +14,7 @@ from backend.crypto_storage import (
     save_cold_copy,
     save_key,
     sha256_bytes,
-    verify_sha256,
+    check_sha256,
 )
 from backend.ipfs_client import IpfsError
 
@@ -127,9 +127,8 @@ def retrieve_and_verify_image(
 
     aes_key = load_key(keys_dir, image_id)
     plaintext = decrypt_image(encrypted_bytes, aes_key)
-    computed_hash = sha256_bytes(plaintext)
-
-    if not verify_sha256(plaintext, expected_hash):
+    computed_hash, matches = check_sha256(plaintext, expected_hash)
+    if not matches:
         raise IntegrityMismatchError(
             f"SHA-256 mismatch for image {image_id}: "
             f"expected 0x{expected_hash.hex()}, got 0x{computed_hash.hex()}"

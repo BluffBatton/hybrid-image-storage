@@ -814,6 +814,15 @@ def test_confirm_security_rejects_wrong_owner_tx_fields_mismatches_fake_events_a
         )
         assert r_conflict.status_code == 409 and r_conflict.json()["code"] == "tx_hash_conflict"
 
+        # A different wallet must not learn whether a confirmed upload matches the supplied transaction.
+        for tx_hash in (valid_tx, tx_other):
+            foreign = client.post(
+                "/api/images/confirm",
+                headers=_auth_header(attacker.address, cfg),
+                json={"upload_id": upload_id, "tx_hash": tx_hash},
+            )
+            assert foreign.status_code == 403 and foreign.json()["code"] == "upload_owner_mismatch"
+
 
 # ---------------------------------------------------------------------------
 # 3. Idempotent & Concurrent Confirm, Two-Phase Crash Recovery, TTL Recovery & Safe Cleanup

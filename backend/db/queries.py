@@ -116,12 +116,33 @@ def normalize_deployment_id(value: str) -> str:
     return cleaned
 
 
-def _normalize_worker_lease(worker_id: str, lease_token: str) -> tuple[str, str]:
+def _image_scope(chain_id: int, deployment_id: str, registry_address: str) -> tuple[int, str, str]:
+    return (
+        normalize_uint256(chain_id, "chain_id"),
+        normalize_deployment_id(deployment_id),
+        normalize_eth_address(registry_address, "registry_address"),
+    )
+
+
+def _audit_scope(chain_id: int, deployment_id: str, audit_registry_address: str) -> tuple[int, str, str]:
+    return (
+        normalize_uint256(chain_id, "chain_id"),
+        normalize_deployment_id(deployment_id),
+        normalize_eth_address(audit_registry_address, "audit_registry_address"),
+    )
+
+
+def _normalize_worker_id(worker_id: str) -> str:
     if not isinstance(worker_id, str) or not (1 <= len(worker_id.strip()) <= 128):
         raise QueryValidationError("worker_id must be 1..128 non-blank characters")
+    return worker_id.strip()
+
+
+def _normalize_worker_lease(worker_id: str, lease_token: str) -> tuple[str, str]:
+    worker = _normalize_worker_id(worker_id)
     if not isinstance(lease_token, str) or not (16 <= len(lease_token.strip()) <= 128):
         raise QueryValidationError("lease_token must be 16..128 non-blank characters")
-    return worker_id.strip(), lease_token.strip()
+    return worker, lease_token.strip()
 
 
 def ensure_utc_datetime(value: datetime, name: str) -> datetime:
@@ -338,9 +359,7 @@ def create_pending_upload(
     created_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Create a pending non-custodial upload record prior to wallet registerImage tx."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     owner = normalize_eth_address(owner_address, "owner_address")
     orig_hash = normalize_sha256_hex(original_hash, "original_hash")
     created = _utc_now(created_at)
@@ -390,9 +409,7 @@ def get_pending_upload(
     registry_address: str,
 ) -> dict[str, Any] | None:
     """Fetch a pending upload strictly within its deployment scope."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -407,6 +424,29 @@ def get_pending_upload(
             (upload_id, cid_num, dep, reg),
         )
         return _normalize_row(cur.fetchone())
+
+
+def _lock_owned_upload(
+    cur: psycopg.Cursor, upload_id: str, chain_id: int, deployment_id: str, registry_address: str, owner: str,
+) -> dict[str, Any]:
+    cur.execute(
+        """
+        SELECT *
+        FROM pending_uploads
+        WHERE upload_id = %s
+          AND chain_id = %s
+          AND deployment_id = %s
+          AND registry_address = %s
+        FOR UPDATE
+        """,
+        (upload_id, chain_id, deployment_id, registry_address),
+    )
+    existing = _normalize_row(cur.fetchone())
+    if existing is None:
+        raise LookupError(f"Pending upload '{upload_id}' not found in deployment scope")
+    if existing["owner_address"] != owner:
+        raise StateTransitionError("Pending upload belongs to a different owner_address")
+    return existing
 
 
 def begin_confirm_pending_upload(
@@ -429,32 +469,14 @@ def begin_confirm_pending_upload(
     incomplete upload as 'confirmed'. Retrying the exact same upload_id + owner +
     tx_hash + image_id is idempotent and returns recovery status.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     owner = normalize_eth_address(owner_address, "owner_address")
     img_id = normalize_uint256(confirmed_image_id, "confirmed_image_id")
     tx_hash = normalize_tx_hash(confirmed_tx_hash, "confirmed_tx_hash")
     ts = _utc_now(now)
 
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT *
-            FROM pending_uploads
-            WHERE upload_id = %s
-              AND chain_id = %s
-              AND deployment_id = %s
-              AND registry_address = %s
-            FOR UPDATE
-            """,
-            (upload_id, cid_num, dep, reg),
-        )
-        existing = _normalize_row(cur.fetchone())
-        if existing is None:
-            raise LookupError(f"Pending upload '{upload_id}' not found in deployment scope")
-        if existing["owner_address"] != owner:
-            raise StateTransitionError("Pending upload belongs to a different owner_address")
+        existing = _lock_owned_upload(cur, upload_id, cid_num, dep, reg, owner)
 
         status = existing["status"]
         if status == "pending":
@@ -511,32 +533,14 @@ def finalize_pending_upload_and_upsert_image(
     Should be invoked only after the upload service has moved the staging AES key to its
     final scope-isolated path on disk. Safe to retry idempotently for the same operation.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     owner = normalize_eth_address(owner_address, "owner_address")
     img_id = normalize_uint256(confirmed_image_id, "confirmed_image_id")
     tx_hash = normalize_tx_hash(confirmed_tx_hash, "confirmed_tx_hash")
     ts = _utc_now(confirmed_at)
 
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT *
-            FROM pending_uploads
-            WHERE upload_id = %s
-              AND chain_id = %s
-              AND deployment_id = %s
-              AND registry_address = %s
-            FOR UPDATE
-            """,
-            (upload_id, cid_num, dep, reg),
-        )
-        upload = _normalize_row(cur.fetchone())
-        if upload is None:
-            raise LookupError(f"Pending upload '{upload_id}' not found in deployment scope")
-        if upload["owner_address"] != owner:
-            raise StateTransitionError("Pending upload belongs to a different owner_address")
+        upload = _lock_owned_upload(cur, upload_id, cid_num, dep, reg, owner)
         if upload["status"] not in {"confirming", "confirmed"}:
             raise StateTransitionError(
                 f"Upload '{upload_id}' must be in 'confirming' or 'confirmed' state before finalization, "
@@ -630,9 +634,7 @@ def mark_pending_upload_status(
     """Transition an unconfirmed 'pending' upload to 'expired' or 'cancelled'."""
     if target_status not in {"expired", "cancelled"}:
         raise QueryValidationError("target_status must be 'expired' or 'cancelled'")
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     ts = _utc_now(now)
 
     with conn.cursor() as cur:
@@ -662,9 +664,7 @@ def list_recoverable_pending_uploads(
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Return uploads in 'confirming' state or expired 'pending' uploads awaiting reconciliation."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     ts = _utc_now(now)
 
     with conn.cursor() as cur:
@@ -705,9 +705,7 @@ def insert_image(
     registered_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Insert an image metadata row scoped to (chain_id, deployment_id, registry_address, image_id)."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     img_id = normalize_uint256(image_id, "image_id")
     owner = normalize_eth_address(owner_address, "owner_address")
     orig_hash = normalize_sha256_hex(original_hash, "original_hash")
@@ -755,9 +753,7 @@ def get_image(
     image_id: int,
 ) -> dict[str, Any] | None:
     """Fetch image metadata strictly within (chain_id, deployment_id, registry_address)."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     img_id = normalize_uint256(image_id, "image_id")
 
     with conn.cursor() as cur:
@@ -786,9 +782,7 @@ def list_images(
     offset: int = 0,
 ) -> list[dict[str, Any]]:
     """List image metadata rows strictly inside the requested deployment scope."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     owner = normalize_eth_address(owner_address, "owner_address") if owner_address is not None else None
 
     with conn.cursor() as cur:
@@ -829,9 +823,7 @@ def record_access_log(
     timestamp: datetime | None = None,
 ) -> dict[str, Any]:
     """Append a single runtime access or prefetch telemetry event to access_log."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     img_id = normalize_uint256(image_id, "image_id")
     requester = normalize_eth_address(requester_address, "requester_address") if requester_address is not None else None
     ts = _utc_now(timestamp)
@@ -881,9 +873,7 @@ def get_daily_user_demand(
     Uses explicit AT TIME ZONE 'UTC' boundaries so results are completely independent
     of the PostgreSQL session timezone.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     img_id = normalize_uint256(image_id, "image_id")
     start_d = ensure_utc_date(start_date, "start_date")
     end_d = ensure_utc_date(end_date, "end_date")
@@ -939,9 +929,7 @@ def get_completed_user_served_bytes(
       ``total_user_plaintext_bytes`` (``images.size_bytes``), and ``total_user_encrypted_bytes``
       (``images.encrypted_size_bytes``).
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     target_d = ensure_utc_date(before_date, "before_date")
     if isinstance(lookback_days, bool) or not isinstance(lookback_days, int) or lookback_days < 1:
         raise QueryValidationError("lookback_days must be an integer >= 1")
@@ -962,29 +950,14 @@ def get_completed_user_served_bytes(
         reg_row = cur.fetchone()
 
     min_registered_at = reg_row["min_registered_at"] if reg_row is not None else None
-    if min_registered_at is None:
-        return {
-            "start_date": start_d,
-            "effective_start_date": None,
-            "end_date_exclusive": target_d,
-            "lookback_days": lookback_days,
-            "observed_days": 0,
-            "active_traffic_days": 0,
-            "total_user_bytes": 0,
-            "total_user_plaintext_bytes": 0,
-            "total_user_encrypted_bytes": 0,
-            "total_user_requests": 0,
-            "avg_daily_user_bytes": 0.0,
-            "avg_daily_user_plaintext_bytes": 0.0,
-            "avg_daily_user_encrypted_bytes": 0.0,
-            "daily_bytes": {},
-        }
+    effective_start = None
+    if min_registered_at is not None:
+        first_full_day, _ = _first_full_utc_observation_date(
+            ensure_utc_datetime(min_registered_at, "min_registered_at")
+        )
+        effective_start = max(start_d, first_full_day)
 
-    scope_first_full_day, _ = _first_full_utc_observation_date(
-        ensure_utc_datetime(min_registered_at, "min_registered_at")
-    )
-    effective_start = max(start_d, scope_first_full_day)
-    if effective_start >= target_d:
+    if effective_start is None or effective_start >= target_d:
         return {
             "start_date": start_d,
             "effective_start_date": effective_start,
@@ -1109,9 +1082,7 @@ def build_live_ml_features(
     - Observed full days with zero accesses yield count 0; unobserved days yield None
       in daily_counts and trigger is_cold_start = True (feature_source='live_runtime_cold_start').
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     img_id = normalize_uint256(image_id, "image_id")
     target_date = ensure_utc_date(forecast_date, "forecast_date")
     now_utc = _utc_now(now)
@@ -1251,9 +1222,7 @@ def save_ml_forecast(
     UTC day boundaries, clipping invariant, interval containment, and SHAP additivity.
     should_cache defaults to None (undecided) until Cache Planner explicitly sets True/False.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     img_id = normalize_uint256(image_id, "image_id")
     model_hash = normalize_sha256_hex(model_sha256, "model_sha256")
     f_date = ensure_utc_date(forecast_date, "forecast_date")
@@ -1361,9 +1330,7 @@ def get_ml_forecast(
     registry_address: str,
 ) -> dict[str, Any] | None:
     """Fetch a single ML forecast strictly inside its deployment scope."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -1389,12 +1356,12 @@ def list_ml_forecasts(
     mode: str | None = None,
     image_id: int | None = None,
     forecast_date: date | None = None,
+    model_sha256: str | None = None,
     limit: int = 100,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
-    """List ML forecasts filtered by scope, optional mode ('live_runtime'/'synthetic_demo'), image, or date."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    """List ML forecasts filtered by scope, optional mode, image, date and model before pagination."""
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     img_id = normalize_uint256(image_id, "image_id") if image_id is not None else None
     f_date = ensure_utc_date(forecast_date, "forecast_date") if forecast_date is not None else None
 
@@ -1409,10 +1376,11 @@ def list_ml_forecasts(
               AND (%s::text IS NULL OR mode = %s)
               AND (%s::numeric IS NULL OR image_id = %s)
               AND (%s::date IS NULL OR forecast_date = %s)
+              AND (%s::text IS NULL OR model_sha256 = %s)
             ORDER BY forecast_date DESC, created_at DESC, forecast_id DESC
-            LIMIT %s
+            LIMIT %s OFFSET %s
             """,
-            (cid_num, dep, reg, mode, mode, img_id, img_id, f_date, f_date, limit),
+            (cid_num, dep, reg, mode, mode, img_id, img_id, f_date, f_date, model_sha256, model_sha256, limit, offset),
         )
         return _normalize_rows(cur.fetchall())
 
@@ -1433,9 +1401,7 @@ def update_ml_forecast_should_cache(
     """
     if not isinstance(should_cache, bool):
         raise QueryValidationError("should_cache must be a bool")
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -1499,9 +1465,7 @@ def get_daily_prefetch_budget_usage(
     forecast_date: date,
 ) -> dict[str, Any]:
     """Sum conservative prefetch budget already consumed in cache_plans for (scope, mode, date)."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     if mode not in _ALLOWED_PLAN_MODES:
         raise QueryValidationError(f"mode must be one of {sorted(_ALLOWED_PLAN_MODES)}")
     f_date = ensure_utc_date(forecast_date, "forecast_date")
@@ -1551,9 +1515,7 @@ def get_plan_item_for_forecast(
     forecast_id: int,
 ) -> dict[str, Any] | None:
     """Return the latest cache_plans.items_json entry referencing forecast_id within scope."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -1603,9 +1565,7 @@ def save_cache_plan(
     fallback_reason: str | None = None,
 ) -> dict[str, Any]:
     """Persist a Cache Planner execution plan scoped by deployment and mode (live vs demo)."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     if mode not in _ALLOWED_PLAN_MODES:
         raise QueryValidationError(f"mode must be one of {sorted(_ALLOWED_PLAN_MODES)}")
     f_date = ensure_utc_date(forecast_date, "forecast_date")
@@ -1652,9 +1612,7 @@ def get_latest_cache_plan(
     forecast_date: date | None = None,
 ) -> dict[str, Any] | None:
     """Return the most recent cache plan for a deployment scope and explicit mode."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     if mode not in _ALLOWED_PLAN_MODES:
         raise QueryValidationError(f"mode must be one of {sorted(_ALLOWED_PLAN_MODES)}")
     f_date = ensure_utc_date(forecast_date, "forecast_date") if forecast_date is not None else None
@@ -1687,9 +1645,7 @@ def list_cache_plans(
     limit: int = 50,
 ) -> list[dict[str, Any]]:
     """List recent cache plans within the deployment scope (optionally filtered by mode)."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    reg = normalize_eth_address(registry_address, "registry_address")
+    cid_num, dep, reg = _image_scope(chain_id, deployment_id, registry_address)
     if mode is not None and mode not in _ALLOWED_PLAN_MODES:
         raise QueryValidationError(f"mode must be one of {sorted(_ALLOWED_PLAN_MODES)}")
 
@@ -1727,9 +1683,7 @@ def compute_oracle_idempotency_key(
     input_data_hash: str,
 ) -> str:
     """Compute canonical 64-hex SHA-256 idempotency key for an oracle publication job."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
     img_id = normalize_uint256(image_id, "image_id")
     m_hash = normalize_sha256_hex(model_sha256, "model_sha256")
     in_hash = normalize_sha256_hex(input_data_hash, "input_data_hash")
@@ -1762,9 +1716,7 @@ def enqueue_oracle_job(
     immutable artifact fields (report_hash, input_path, report_path) are stored atomically
     on the initial pending row and verified on idempotent collisions.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
     img_id = normalize_uint256(image_id, "image_id")
     m_hash = normalize_sha256_hex(model_sha256, "model_sha256")
     in_hash = normalize_sha256_hex(input_data_hash, "input_data_hash")
@@ -1876,9 +1828,7 @@ def get_oracle_job(
     audit_registry_address: str,
 ) -> dict[str, Any] | None:
     """Fetch a single oracle job strictly within its audit registry deployment scope."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -1893,6 +1843,20 @@ def get_oracle_job(
             (job_id, cid_num, dep, audit_reg),
         )
         return _normalize_row(cur.fetchone())
+
+
+def _claim_parameters(
+    chain_id: int, deployment_id: str, audit_registry_address: str,
+    worker_id: str, lease_seconds: int, now: datetime | None,
+) -> tuple[Any, ...]:
+    """Shared positional parameters after the optional job_id in the two claim queries."""
+    scope = _audit_scope(chain_id, deployment_id, audit_registry_address)
+    worker = _normalize_worker_id(worker_id)
+    if lease_seconds <= 0:
+        raise QueryValidationError("lease_seconds must be > 0")
+    ts = _utc_now(now)
+    stale_before = ts - timedelta(seconds=lease_seconds)
+    return (*scope, ts, stale_before, worker, secrets.token_hex(16), ts, ts)
 
 
 def claim_next_oracle_job(
@@ -1914,17 +1878,7 @@ def claim_next_oracle_job(
     3. 'pending' jobs last (attempts < max_attempts).
     Taking over an expired lease issues a fresh lease_token, fencing out any stale prior worker.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
-    if not isinstance(worker_id, str) or not (1 <= len(worker_id.strip()) <= 128):
-        raise QueryValidationError("worker_id must be 1..128 non-blank characters")
-    if lease_seconds <= 0:
-        raise QueryValidationError("lease_seconds must be > 0")
-    ts = _utc_now(now)
-    stale_before = ts - timedelta(seconds=lease_seconds)
-    new_token = secrets.token_hex(16)
-
+    params = _claim_parameters(chain_id, deployment_id, audit_registry_address, worker_id, lease_seconds, now)
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -1960,7 +1914,7 @@ def claim_next_oracle_job(
             WHERE j.job_id = next_job.job_id
             RETURNING j.*
             """,
-            (cid_num, dep, audit_reg, ts, stale_before, worker_id.strip(), new_token, ts, ts),
+            params,
         )
         return _normalize_row(cur.fetchone())
 
@@ -1977,17 +1931,7 @@ def claim_oracle_job_by_id(
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
     """Atomically claim one specific eligible oracle job by job_id within its deployment scope."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
-    if not isinstance(worker_id, str) or not (1 <= len(worker_id.strip()) <= 128):
-        raise QueryValidationError("worker_id must be 1..128 non-blank characters")
-    if lease_seconds <= 0:
-        raise QueryValidationError("lease_seconds must be > 0")
-    ts = _utc_now(now)
-    stale_before = ts - timedelta(seconds=lease_seconds)
-    new_token = secrets.token_hex(16)
-
+    params = _claim_parameters(chain_id, deployment_id, audit_registry_address, worker_id, lease_seconds, now)
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -2015,7 +1959,7 @@ def claim_oracle_job_by_id(
             WHERE j.job_id = target_job.job_id
             RETURNING j.*
             """,
-            (job_id, cid_num, dep, audit_reg, ts, stale_before, worker_id.strip(), new_token, ts, ts),
+            (job_id, *params),
         )
         return _normalize_row(cur.fetchone())
 
@@ -2036,9 +1980,7 @@ def mark_oracle_job_prepared(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Transition leased oracle job pending -> prepared with immutable report paths, hash, and CID."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
     w_id, token = _normalize_worker_lease(worker_id, lease_token)
     r_hash = normalize_sha256_hex(report_hash, "report_hash")
     ts = _utc_now(now)
@@ -2075,6 +2017,19 @@ def mark_oracle_job_prepared(
     return row
 
 
+def _require_current_lease(
+    existing: Mapping[str, Any] | None, job_id: int, worker_id: str, token: str,
+) -> None:
+    if existing is None:
+        raise LookupError(f"Oracle job {job_id} not found in audit registry scope")
+    if (
+        existing["claimed_by"] != worker_id
+        or existing["lease_token"] != token
+        or existing["claimed_at"] is None
+    ):
+        raise StateTransitionError(f"Stale or unowned lease for oracle job {job_id}")
+
+
 def mark_oracle_job_submitted(
     conn: psycopg.Connection,
     *,
@@ -2099,9 +2054,7 @@ def mark_oracle_job_submitted(
     - Exact single-counting of attempts (increments once on prepared -> submitted;
       idempotent rebroadcast of the exact same tx_hash does not double-count).
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
     w_id, token = _normalize_worker_lease(worker_id, lease_token)
     tx_h = normalize_tx_hash(tx_hash, "tx_hash")
     nonce_val = normalize_uint64(tx_nonce, "tx_nonce") if tx_nonce is not None else None
@@ -2124,14 +2077,7 @@ def mark_oracle_job_submitted(
             (job_id, cid_num, dep, audit_reg),
         )
         existing = _normalize_row(cur.fetchone())
-        if existing is None:
-            raise LookupError(f"Oracle job {job_id} not found in audit registry scope")
-        if (
-            existing["claimed_by"] != w_id
-            or existing["lease_token"] != token
-            or existing["claimed_at"] is None
-        ):
-            raise StateTransitionError(f"Stale or unowned lease for oracle job {job_id}")
+        _require_current_lease(existing, job_id, w_id, token)
 
         status = existing["status"]
         if status == "prepared":
@@ -2226,9 +2172,7 @@ def mark_oracle_job_confirmed(
     exact agreement with the persisted tx_hash so signed raw bytes and confirmed hash
     cannot diverge.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
     w_id, token = _normalize_worker_lease(worker_id, lease_token)
     a_id = normalize_uint256(audit_id, "audit_id")
     tx_h = normalize_tx_hash(tx_hash, "tx_hash")
@@ -2248,14 +2192,7 @@ def mark_oracle_job_confirmed(
             (job_id, cid_num, dep, audit_reg),
         )
         existing = cur.fetchone()
-        if existing is None:
-            raise LookupError(f"Oracle job {job_id} not found in audit registry scope")
-        if (
-            existing["claimed_by"] != w_id
-            or existing["lease_token"] != token
-            or existing["claimed_at"] is None
-        ):
-            raise StateTransitionError(f"Stale or unowned lease for oracle job {job_id}")
+        _require_current_lease(existing, job_id, w_id, token)
         if existing["status"] not in {"prepared", "submitted"}:
             raise StateTransitionError(
                 f"Oracle job {job_id} cannot transition to 'confirmed' from '{existing['status']}'"
@@ -2313,9 +2250,7 @@ def record_oracle_job_retryable_error(
       attempts again (already counted on submit) and NEVER transitions to failed_permanent;
       schedules next_retry_at for future on-chain reconciliation.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
     w_id, token = _normalize_worker_lease(worker_id, lease_token)
     retry_ts = ensure_utc_datetime(next_retry_at, "next_retry_at")
     ts = _utc_now(now)
@@ -2396,9 +2331,7 @@ def mark_oracle_job_terminal(
     """
     if status not in {"failed_permanent", "blocked_paused"}:
         raise QueryValidationError("status must be 'failed_permanent' or 'blocked_paused'")
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
     w_id, token = _normalize_worker_lease(worker_id, lease_token)
     ts = _utc_now(now)
 
@@ -2416,14 +2349,7 @@ def mark_oracle_job_terminal(
             (job_id, cid_num, dep, audit_reg),
         )
         existing = cur.fetchone()
-        if existing is None:
-            raise LookupError(f"Oracle job {job_id} not found in audit registry scope")
-        if (
-            existing["claimed_by"] != w_id
-            or existing["lease_token"] != token
-            or existing["claimed_at"] is None
-        ):
-            raise StateTransitionError(f"Stale or unowned lease for oracle job {job_id}")
+        _require_current_lease(existing, job_id, w_id, token)
         if existing["status"] not in {"pending", "prepared", "submitted"}:
             raise StateTransitionError(
                 f"Oracle job {job_id} cannot transition to '{status}' from '{existing['status']}'"
@@ -2467,9 +2393,7 @@ def list_recoverable_submitted_oracle_jobs(
     audit_registry_address: str,
 ) -> list[dict[str, Any]]:
     """Return all 'submitted' oracle jobs requiring on-chain reconciliation after worker restart."""
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -2502,9 +2426,7 @@ def requeue_paused_oracle_jobs(
     before IPFS pin return to 'pending'. report_hash, input_path, report_path, report_uri, and
     attempts are preserved untouched.
     """
-    cid_num = normalize_uint256(chain_id, "chain_id")
-    dep = normalize_deployment_id(deployment_id)
-    audit_reg = normalize_eth_address(audit_registry_address, "audit_registry_address")
+    cid_num, dep, audit_reg = _audit_scope(chain_id, deployment_id, audit_registry_address)
     ts = _utc_now(now)
 
     with conn.cursor() as cur:

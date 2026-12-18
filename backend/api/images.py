@@ -83,7 +83,6 @@ from backend.db import (
 )
 from backend.db.queries import UINT256_MAX, normalize_eth_address, normalize_tx_hash
 from backend.image_flow import AccessDeniedError, IntegrityMismatchError, StorageVerificationError
-from backend.ipfs_client import IpfsError
 
 LOGGER = logging.getLogger("hybrid_storage.api.images")
 
@@ -138,7 +137,6 @@ class UploadBodyLimitMiddleware:
 
         received_bytes = 0
         exceeded = False
-        sent_413 = False
 
         async def limited_receive() -> dict[str, Any]:
             nonlocal received_bytes, exceeded
@@ -172,8 +170,7 @@ class UploadBodyLimitMiddleware:
                 raise
             exceeded = True
         finally:
-            if exceeded and not response_started and not sent_413:
-                sent_413 = True
+            if exceeded and not response_started:
                 await self._send_413(send)
 
     @staticmethod
@@ -199,7 +196,8 @@ class UploadBodyLimitMiddleware:
         await send({"type": "http.response.body", "body": body, "more_body": False})
 
 
-def _get_confirm_lock(lock_key: str) -> threading.Lock:
+def _get_confirm_lock(config: ApiConfig, upload_id: str) -> threading.Lock:
+    lock_key = f"{config.expected_chain_id}:{config.deployment_id}:{config.expected_image_registry}:{upload_id}"
     with _CONFIRM_LOCKS_GUARD:
         lock = _CONFIRM_LOCKS.get(lock_key)
         if lock is None:
@@ -310,30 +308,21 @@ def _promote_staging_key_crash_safe(staging_path: Path, final_path: Path) -> byt
     - Crash after final_path write, before Phase 2 DB commit -> both intact and byte-identical.
     - Crash after Phase 2 DB commit, before staging unlink -> final_path intact and verified.
     """
-    final_bytes: bytes | None = None
-    if final_path.is_file():
-        data = final_path.read_bytes()
-        if len(data) != KEY_SIZE:
-            raise ImageApiError("Corrupted finalized encryption key on storage", code="key_corrupted", status_code=500)
-        final_bytes = data
+    final_bytes = final_path.read_bytes() if final_path.is_file() else None
+    if final_bytes is not None and len(final_bytes) != KEY_SIZE:
+        raise ImageApiError("Corrupted finalized encryption key on storage", code="key_corrupted", status_code=500)
 
-    staging_bytes: bytes | None = None
-    if staging_path.is_file():
-        data = staging_path.read_bytes()
-        if len(data) != KEY_SIZE:
-            raise ImageApiError("Corrupted staging encryption key on storage", code="key_corrupted", status_code=500)
-        staging_bytes = data
+    staging_bytes = staging_path.read_bytes() if staging_path.is_file() else None
+    if staging_bytes is not None and len(staging_bytes) != KEY_SIZE:
+        raise ImageApiError("Corrupted staging encryption key on storage", code="key_corrupted", status_code=500)
 
-    if final_bytes is not None and staging_bytes is not None:
-        if not hmac.compare_digest(final_bytes, staging_bytes):
+    if final_bytes is not None:
+        if staging_bytes is not None and not hmac.compare_digest(final_bytes, staging_bytes):
             raise ImageApiError(
                 "Conflicting encryption key already exists for this image_id",
                 code="key_conflict",
                 status_code=409,
             )
-        return final_bytes
-
-    if final_bytes is not None:
         return final_bytes
 
     if staging_bytes is None:
@@ -387,6 +376,17 @@ def _read_upload_bounded(upload_file: UploadFile, *, max_bytes: int | None = Non
     return bytes(buf)
 
 
+def _checked_dimensions(image: Image.Image, limit_pixels: int) -> tuple[int, int]:
+    width, height = image.size
+    if width <= 0 or height <= 0 or width * height > limit_pixels:
+        raise ImageApiError(
+            f"Image dimensions exceed maximum allowed limit of {limit_pixels:,} pixels",
+            code="image_too_many_pixels",
+            status_code=400,
+        )
+    return width, height
+
+
 def validate_image_payload(
     raw_bytes: bytes,
     *,
@@ -424,13 +424,7 @@ def validate_image_payload(
                             code="unsupported_image_format",
                             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                         )
-                    width, height = img.size
-                    if width <= 0 or height <= 0 or (width * height) > limit_pixels:
-                        raise ImageApiError(
-                            f"Image dimensions exceed maximum allowed limit of {limit_pixels:,} pixels",
-                            code="image_too_many_pixels",
-                            status_code=400,
-                        )
+                    width, height = _checked_dimensions(img, limit_pixels)
                     img.verify()
             except ImageApiError:
                 raise
@@ -456,13 +450,7 @@ def validate_image_payload(
             # Second pass: decode pixel buffer fully to detect truncated/malformed streams.
             try:
                 with Image.open(io.BytesIO(raw_bytes)) as img2:
-                    w2, h2 = img2.size
-                    if w2 <= 0 or h2 <= 0 or (w2 * h2) > limit_pixels:
-                        raise ImageApiError(
-                            f"Image dimensions exceed maximum allowed limit of {limit_pixels:,} pixels",
-                            code="image_too_many_pixels",
-                            status_code=400,
-                        )
+                    _checked_dimensions(img2, limit_pixels)
                     img2.load()
             except ImageApiError:
                 raise
@@ -507,6 +495,44 @@ def _sanitize_title(raw_title: str | None, filename: str | None) -> str:
 # ---------------------------------------------------------------------------
 # Catalog & On-chain metadata enrichment (fail-closed, never trusts DB for on-chain truth)
 # ---------------------------------------------------------------------------
+
+
+def _validate_image_id(image_id: int) -> None:
+    if not 0 < image_id <= UINT256_MAX:
+        raise ImageApiError("image_id must be a positive uint256", code="invalid_image_id", status_code=400)
+
+
+def _read_catalog_image(config: ApiConfig, image_id: int) -> dict[str, Any] | None:
+    with get_connection(config.database_url) as conn:
+        return get_image(
+            conn,
+            chain_id=config.expected_chain_id,
+            deployment_id=config.deployment_id,
+            registry_address=config.expected_image_registry,
+            image_id=image_id,
+        )
+
+
+def _owner_delivery_count(conn: psycopg.Connection, config: ApiConfig, viewer: str) -> int | None:
+    """A failed optional count must roll back only its savepoint, not the catalog query."""
+    try:
+        # Registration verifies the on-chain owner. ImageRegistry has no ownership transfer.
+        with conn.transaction(), conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS deliveries
+                FROM images AS i
+                JOIN access_log AS a USING (chain_id, deployment_id, registry_address, image_id)
+                WHERE i.chain_id = %s AND i.deployment_id = %s AND i.registry_address = %s
+                  AND i.owner_address = %s AND a.request_type = 'user' AND a.status = 'success'
+                """,
+                (config.expected_chain_id, config.deployment_id, config.expected_image_registry,
+                 normalize_eth_address(viewer, "viewer")),
+            )
+            return int(cursor.fetchone()["deliveries"])
+    except psycopg.Error as exc:
+        LOGGER.warning("Owner delivery statistics unavailable: %s", type(exc).__name__)
+        return None
 
 
 def _status_int_to_label(raw_status: int) -> str:
@@ -635,7 +661,7 @@ def prepare_upload_service(
                 filename="image.enc",
             )
         )
-    except (IpfsError, Exception) as exc:
+    except Exception as exc:
         LOGGER.warning("IPFS pin failed during prepare: %s", type(exc).__name__)
         raise ImageApiError(
             "Unable to store encrypted image in IPFS",
@@ -774,14 +800,7 @@ def _verify_registration_tx_on_chain(
             status_code=403,
         )
 
-    if not tx_to_raw:
-        raise ImageApiError(
-            "Transaction target (tx.to) does not match active ImageRegistry contract",
-            code="tx_target_mismatch",
-            status_code=400,
-        )
-    tx_to = normalize_eth_address(str(tx_to_raw), "tx.to")
-    if tx_to != config.expected_image_registry:
+    if not tx_to_raw or normalize_eth_address(str(tx_to_raw), "tx.to") != config.expected_image_registry:
         raise ImageApiError(
             "Transaction target (tx.to) does not match active ImageRegistry contract",
             code="tx_target_mismatch",
@@ -877,6 +896,142 @@ def _verify_key_matches_cold_copy(
         ) from exc
 
 
+def _read_pending_upload(config: ApiConfig, upload_id: str) -> dict[str, Any] | None:
+    with get_connection(config.database_url) as conn:
+        return get_pending_upload(
+            conn,
+            upload_id=upload_id,
+            chain_id=config.expected_chain_id,
+            deployment_id=config.deployment_id,
+            registry_address=config.expected_image_registry,
+        )
+
+
+def _validate_confirmation(
+    upload: dict[str, Any] | None, owner_lower: str, tx_hash_norm: str
+) -> dict[str, Any]:
+    """Check ownership before disclosing status or a conflicting transaction."""
+    if upload is None:
+        raise ImageApiError("Pending upload not found in active deployment scope", code="upload_not_found", status_code=404)
+    if upload["owner_address"] != owner_lower:
+        raise ImageApiError(
+            "You are not authorized to confirm another user's pending upload",
+            code="upload_owner_mismatch",
+            status_code=403,
+        )
+
+    if upload["status"] == "confirmed":
+        if upload["confirmed_tx_hash"] != tx_hash_norm:
+            raise ImageApiError(
+                "Upload is already confirmed with a different transaction hash",
+                code="tx_hash_conflict",
+                status_code=409,
+            )
+    elif upload["status"] not in {"pending", "confirming"}:
+        raise ImageApiError(
+            f"Upload cannot be confirmed from status '{upload['status']}'",
+            code="upload_terminal_status",
+            status_code=409,
+        )
+    return upload
+
+
+def _finalize_registration(
+    *,
+    config: ApiConfig,
+    ctx: DeploymentContext,
+    upload: dict[str, Any],
+    upload_id: str,
+    tx_hash_norm: str,
+    cleaned_title: str | None,
+    staging_path: Path,
+    before_phase2_hook: Callable[[int, Path], None] | None,
+) -> tuple[dict[str, Any], bool]:
+    """Verify the transaction and key, then complete both phases for a pending or recovering upload."""
+    owner_lower = upload["owner_address"]
+    cid = str(upload["cid"])
+    original_hash = str(upload["original_hash"])
+    image_id, onchain_record = _verify_registration_tx_on_chain(
+        ctx=ctx,
+        config=config,
+        tx_hash=tx_hash_norm,
+        expected_owner=owner_lower,
+        expected_cid=cid,
+        expected_hash_hex=original_hash,
+    )
+
+    final_path = _safe_final_key_path(config, image_id)
+    # Verify key exists (staging or already promoted during recovery) & matches cold backup BEFORE Phase 1!
+    candidate_key_path = final_path if final_path.is_file() else staging_path
+    if not candidate_key_path.is_file():
+        raise ImageApiError(
+            "Staging encryption key is missing and cannot be recovered",
+            code="staging_key_missing",
+            status_code=409,
+        )
+    candidate_key = candidate_key_path.read_bytes()
+    if len(candidate_key) != KEY_SIZE:
+        raise ImageApiError("Corrupted encryption key file", code="key_corrupted", status_code=500)
+    _verify_key_matches_cold_copy(
+        config=config,
+        cid=cid,
+        expected_hash_hex=original_hash,
+        key_bytes=candidate_key,
+    )
+
+    # Both transactions refer to the same claim. Keep staging until the second commit.
+    binding: dict[str, Any] = dict(
+        upload_id=upload_id,
+        chain_id=config.expected_chain_id,
+        deployment_id=config.deployment_id,
+        registry_address=config.expected_image_registry,
+        owner_address=owner_lower,
+        confirmed_image_id=image_id,
+        confirmed_tx_hash=tx_hash_norm,
+    )
+    with _get_confirm_lock(config, upload_id):
+        # Phase 1: atomic pending -> confirming claim (prevents foreign tx_hash / image_id reuse via UNIQUE constraints).
+        try:
+            with get_connection(config.database_url) as conn:
+                phase1 = begin_confirm_pending_upload(conn, **binding, title=cleaned_title)
+        except psycopg.errors.UniqueViolation as exc:
+            raise ImageApiError(
+                "Transaction hash or image_id is already bound to another upload",
+                code="tx_already_confirmed",
+                status_code=409,
+            ) from exc
+        except StateTransitionError as exc:
+            raise ImageApiError(str(exc), code="upload_state_conflict", status_code=409) from exc
+        except LookupError as exc:
+            raise ImageApiError("Pending upload not found", code="upload_not_found", status_code=404) from exc
+
+        was_already_confirmed = phase1["state"] == "already_confirmed"
+
+        # Crash-safe key promotion: atomically copy to final_path while KEEPING staging_path until Phase 2 commits!
+        _promote_staging_key_crash_safe(staging_path, final_path)
+
+        if before_phase2_hook is not None:
+            before_phase2_hook(image_id, final_path)
+
+        # Phase 2: atomic images upsert + pending_uploads -> confirmed.
+        reg_ts = int(onchain_record.get("registered_at", 0))
+        confirmed_at = (
+            datetime.fromtimestamp(reg_ts, tz=timezone.utc)
+            if reg_ts > 0
+            else datetime.now(timezone.utc)
+        )
+        try:
+            with get_connection(config.database_url) as conn:
+                phase2 = finalize_pending_upload_and_upsert_image(conn, **binding, confirmed_at=confirmed_at)
+        except StateTransitionError as exc:
+            raise ImageApiError(str(exc), code="upload_state_conflict", status_code=409) from exc
+
+        # Post-commit cleanup: safe unlink of staging_path ONLY after verifying final_path is durable and identical.
+        _cleanup_staging_key_after_commit(staging_path, final_path)
+
+    return phase2["image"], was_already_confirmed
+
+
 def confirm_upload_service(
     *,
     upload_id: str,
@@ -907,167 +1062,35 @@ def confirm_upload_service(
     if cleaned_title is not None and not (1 <= len(cleaned_title) <= 200):
         raise ImageApiError("Title must be between 1 and 200 characters", code="invalid_title", status_code=400)
 
-    with get_connection(config.database_url) as conn:
-        upload = get_pending_upload(
-            conn,
-            upload_id=upload_id,
-            chain_id=config.expected_chain_id,
-            deployment_id=config.deployment_id,
-            registry_address=config.expected_image_registry,
-        )
-
-    if upload is None:
-        raise ImageApiError("Pending upload not found in active deployment scope", code="upload_not_found", status_code=404)
-    if upload["owner_address"] != owner_lower:
-        raise ImageApiError(
-            "You are not authorized to confirm another user's pending upload",
-            code="upload_owner_mismatch",
-            status_code=403,
-        )
-
-    # Fast-path idempotency for already-confirmed upload with identical tx_hash.
+    pending = _read_pending_upload(config, upload_id)
+    upload = _validate_confirmation(pending, owner_lower, tx_hash_norm)
     if upload["status"] == "confirmed":
-        if upload["confirmed_tx_hash"] != tx_hash_norm:
-            raise ImageApiError(
-                "Upload is already confirmed with a different transaction hash",
-                code="tx_hash_conflict",
-                status_code=409,
-            )
         confirmed_image_id = int(upload["confirmed_image_id"])
         final_path = _safe_final_key_path(config, confirmed_image_id)
         _promote_staging_key_crash_safe(staging_path, final_path)
         _cleanup_staging_key_after_commit(staging_path, final_path)
-        with get_connection(config.database_url) as conn:
-            image_row = get_image(
-                conn,
-                chain_id=config.expected_chain_id,
-                deployment_id=config.deployment_id,
-                registry_address=config.expected_image_registry,
-                image_id=confirmed_image_id,
-            )
+        image_row = _read_catalog_image(config, confirmed_image_id)
         if image_row is None:
             raise ImageApiError("Confirmed image metadata missing from catalog", code="catalog_inconsistent", status_code=500)
-        metadata = build_image_metadata_response(image_row=image_row, state=state, viewer_wallet=owner_lower)
-        return ConfirmUploadResponse(
+        idempotent = True
+    else:
+        image_row, idempotent = _finalize_registration(
+            config=config,
+            ctx=ctx,
+            upload=upload,
             upload_id=upload_id,
-            status="confirmed",
-            idempotent=True,
-            tx_hash=tx_hash_norm,
-            image=metadata,
+            tx_hash_norm=tx_hash_norm,
+            cleaned_title=cleaned_title,
+            staging_path=staging_path,
+            before_phase2_hook=before_phase2_hook,
         )
 
-    if upload["status"] not in {"pending", "confirming"}:
-        raise ImageApiError(
-            f"Upload cannot be confirmed from status '{upload['status']}'",
-            code="upload_terminal_status",
-            status_code=409,
-        )
-
-    # Independent on-chain verification (never trusts client image_id; works even after TTL if key intact!).
-    image_id, onchain_record = _verify_registration_tx_on_chain(
-        ctx=ctx,
-        config=config,
-        tx_hash=tx_hash_norm,
-        expected_owner=owner_lower,
-        expected_cid=str(upload["cid"]),
-        expected_hash_hex=str(upload["original_hash"]),
-    )
-
-    final_path = _safe_final_key_path(config, image_id)
-    # Verify key exists (staging or already promoted during recovery) & matches cold backup BEFORE Phase 1!
-    candidate_key_path = final_path if final_path.is_file() else staging_path
-    if not candidate_key_path.is_file():
-        raise ImageApiError(
-            "Staging encryption key is missing and cannot be recovered",
-            code="staging_key_missing",
-            status_code=409,
-        )
-    candidate_key = candidate_key_path.read_bytes()
-    if len(candidate_key) != KEY_SIZE:
-        raise ImageApiError("Corrupted encryption key file", code="key_corrupted", status_code=500)
-    _verify_key_matches_cold_copy(
-        config=config,
-        cid=str(upload["cid"]),
-        expected_hash_hex=str(upload["original_hash"]),
-        key_bytes=candidate_key,
-    )
-
-    # Serialize concurrent confirmations of the same upload_id inside this single-worker process
-    # so atomic filesystem key promotion + Phase 1/2 transitions never race on Windows os.replace.
-    confirm_lock = _get_confirm_lock(
-        f"{config.expected_chain_id}:{config.deployment_id}:{config.expected_image_registry}:{upload_id}"
-    )
-    with confirm_lock:
-        # Phase 1: atomic pending -> confirming claim (prevents foreign tx_hash / image_id reuse via UNIQUE constraints).
-        try:
-            with get_connection(config.database_url) as conn:
-                phase1 = begin_confirm_pending_upload(
-                    conn,
-                    upload_id=upload_id,
-                    chain_id=config.expected_chain_id,
-                    deployment_id=config.deployment_id,
-                    registry_address=config.expected_image_registry,
-                    owner_address=owner_lower,
-                    confirmed_image_id=image_id,
-                    confirmed_tx_hash=tx_hash_norm,
-                    title=cleaned_title,
-                )
-        except psycopg.errors.UniqueViolation as exc:
-            raise ImageApiError(
-                "Transaction hash or image_id is already bound to another upload",
-                code="tx_already_confirmed",
-                status_code=409,
-            ) from exc
-        except StateTransitionError as exc:
-            raise ImageApiError(str(exc), code="upload_state_conflict", status_code=409) from exc
-        except LookupError as exc:
-            raise ImageApiError("Pending upload not found", code="upload_not_found", status_code=404) from exc
-
-        was_already_confirmed = phase1["state"] == "already_confirmed"
-
-        # Crash-safe key promotion: atomically copy to final_path while KEEPING staging_path until Phase 2 commits!
-        _promote_staging_key_crash_safe(staging_path, final_path)
-
-        if before_phase2_hook is not None:
-            before_phase2_hook(image_id, final_path)
-
-        # Phase 2: atomic images upsert + pending_uploads -> confirmed.
-        reg_ts = int(onchain_record.get("registered_at", 0))
-        confirmed_at = (
-            datetime.fromtimestamp(reg_ts, tz=timezone.utc)
-            if reg_ts > 0
-            else datetime.now(timezone.utc)
-        )
-        try:
-            with get_connection(config.database_url) as conn:
-                phase2 = finalize_pending_upload_and_upsert_image(
-                    conn,
-                    upload_id=upload_id,
-                    chain_id=config.expected_chain_id,
-                    deployment_id=config.deployment_id,
-                    registry_address=config.expected_image_registry,
-                    owner_address=owner_lower,
-                    confirmed_image_id=image_id,
-                    confirmed_tx_hash=tx_hash_norm,
-                    confirmed_at=confirmed_at,
-                )
-        except StateTransitionError as exc:
-            raise ImageApiError(str(exc), code="upload_state_conflict", status_code=409) from exc
-
-        # Post-commit cleanup: safe unlink of staging_path ONLY after verifying final_path is durable and identical.
-        _cleanup_staging_key_after_commit(staging_path, final_path)
-
-    metadata = build_image_metadata_response(
-        image_row=phase2["image"],
-        state=state,
-        viewer_wallet=owner_lower,
-    )
     return ConfirmUploadResponse(
         upload_id=upload_id,
         status="confirmed",
-        idempotent=was_already_confirmed,
+        idempotent=idempotent,
         tx_hash=tx_hash_norm,
-        image=metadata,
+        image=build_image_metadata_response(image_row=image_row, state=state, viewer_wallet=owner_lower),
     )
 
 
@@ -1109,13 +1132,10 @@ def reconcile_expired_pending_uploads(
 
     for row in candidates:
         upload_id = str(row["upload_id"])
-        lock_key = f"{config.expected_chain_id}:{config.deployment_id}:{config.expected_image_registry}:{upload_id}"
         owner_checksum = Web3.to_checksum_address(str(row["owner_address"]))
         orig_hash_bytes = bytes.fromhex(str(row["original_hash"]))
 
-        # Re-read status under confirm lock? No: confirm_upload_service acquires confirm_lock itself,
-        # so we inspect on-chain logs first and only call confirm_upload_service (which locks) when found,
-        # or hold confirm_lock briefly to verify status hasn't changed while preserving staging key!
+        # Query the chain outside the lock. Confirmation acquires it for both database phases.
         try:
             logs = ctx.image_registry.events.ImageRegistered.get_logs(
                 from_block=0,
@@ -1149,15 +1169,8 @@ def reconcile_expired_pending_uploads(
 
         # Conservative key preservation: absence in current block does NOT rule out a pending/late
         # user-signed registerImage tx; preserve staging key & keep row confirmable!
-        with _get_confirm_lock(lock_key):
-            with get_connection(config.database_url) as conn:
-                fresh = get_pending_upload(
-                    conn,
-                    upload_id=upload_id,
-                    chain_id=config.expected_chain_id,
-                    deployment_id=config.deployment_id,
-                    registry_address=config.expected_image_registry,
-                )
+        with _get_confirm_lock(config, upload_id):
+            fresh = _read_pending_upload(config, upload_id)
             if fresh is not None and fresh["status"] == "pending":
                 stats["preserved_unconfirmed"] += 1
 
@@ -1180,14 +1193,7 @@ def _retrieve_verified_image_for_user(
     config: ApiConfig = state.config
     ctx: DeploymentContext | None = state.deployment_ctx
 
-    with get_connection(config.database_url) as conn:
-        image_row = get_image(
-            conn,
-            chain_id=config.expected_chain_id,
-            deployment_id=config.deployment_id,
-            registry_address=config.expected_image_registry,
-            image_id=image_id,
-        )
+    image_row = _read_catalog_image(config, image_id)
     if image_row is None:
         raise ImageApiError("Image not found in active deployment scope", code="image_not_found", status_code=404)
 
@@ -1223,20 +1229,22 @@ def _retrieve_verified_image_for_user(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    rpc_failed = [False]
+    rpc_failed = False
 
     def _has_access_probe(img_id: int, user_addr: str) -> bool:
+        nonlocal rpc_failed
         try:
             return bool(check_access(ctx, img_id, user_addr))
         except Exception:
-            rpc_failed[0] = True
+            rpc_failed = True
             raise
 
     def _get_record_probe(img_id: int) -> dict[str, Any]:
+        nonlocal rpc_failed
         try:
             return get_image_record(ctx, img_id)
         except Exception:
-            rpc_failed[0] = True
+            rpc_failed = True
             raise
 
     cache_key = CacheKey(
@@ -1260,7 +1268,7 @@ def _retrieve_verified_image_for_user(
             load_key_fn=load_key,
         )
     except AccessDeniedError as exc:
-        if rpc_failed[0]:
+        if rpc_failed:
             _safe_log("error", "none", 0)
             raise ImageApiError(
                 "Blockchain RPC failed during access check (fail-closed)",
@@ -1358,24 +1366,7 @@ def build_images_router(
                     offset=offset,
                 )
                 if include_owner_stats:
-                    try:
-                        # Registration verifies the on-chain owner. ImageRegistry has no ownership transfer.
-                        with conn.transaction(), conn.cursor() as cursor:
-                            cursor.execute(
-                                """
-                                SELECT COUNT(*) AS deliveries
-                                FROM images AS i
-                                JOIN access_log AS a USING (chain_id, deployment_id, registry_address, image_id)
-                                WHERE i.chain_id = %s AND i.deployment_id = %s AND i.registry_address = %s
-                                  AND i.owner_address = %s AND a.request_type = 'user' AND a.status = 'success'
-                                """,
-                                (config.expected_chain_id, config.deployment_id, config.expected_image_registry,
-                                 normalize_eth_address(viewer, "viewer")),
-                            )
-                            owner_stats["owner_successful_downloads"] = int(cursor.fetchone()["deliveries"])
-                    except psycopg.Error as exc:
-                        LOGGER.warning("Owner delivery statistics unavailable: %s", type(exc).__name__)
-                        owner_stats["owner_successful_downloads"] = None
+                    owner_stats["owner_successful_downloads"] = _owner_delivery_count(conn, config, viewer)
         except Exception as exc:
             LOGGER.warning("Database error listing images: %s", type(exc).__name__)
             raise ImageApiError(
@@ -1479,18 +1470,10 @@ def build_images_router(
         principal: AuthenticatedPrincipal | None = Depends(get_optional_principal_dep),
         state: Any = Depends(get_app_state_dep),
     ) -> ImageMetadataResponse:
-        if not 0 < image_id <= UINT256_MAX:
-            raise ImageApiError("image_id must be a positive uint256", code="invalid_image_id", status_code=400)
+        _validate_image_id(image_id)
         config: ApiConfig = state.config
         try:
-            with get_connection(config.database_url) as conn:
-                row = get_image(
-                    conn,
-                    chain_id=config.expected_chain_id,
-                    deployment_id=config.deployment_id,
-                    registry_address=config.expected_image_registry,
-                    image_id=image_id,
-                )
+            row = _read_catalog_image(config, image_id)
         except Exception as exc:
             LOGGER.warning("Database error reading image_id=%s: %s", image_id, type(exc).__name__)
             raise ImageApiError(
@@ -1536,8 +1519,7 @@ def build_images_router(
         principal: AuthenticatedPrincipal = Depends(get_current_principal_dep),
         state: Any = Depends(get_app_state_dep),
     ) -> Response:
-        if not 0 < image_id <= UINT256_MAX:
-            raise ImageApiError("image_id must be a positive uint256", code="invalid_image_id", status_code=400)
+        _validate_image_id(image_id)
         image_row, result = _retrieve_verified_image_for_user(
             image_id=image_id,
             wallet_lower=principal.session.wallet_address,
@@ -1574,8 +1556,7 @@ def build_images_router(
         principal: AuthenticatedPrincipal = Depends(get_current_principal_dep),
         state: Any = Depends(get_app_state_dep),
     ) -> VerifyIntegrityResponse:
-        if not 0 < image_id <= UINT256_MAX:
-            raise ImageApiError("image_id must be a positive uint256", code="invalid_image_id", status_code=400)
+        _validate_image_id(image_id)
         image_row, result = _retrieve_verified_image_for_user(
             image_id=image_id,
             wallet_lower=principal.session.wallet_address,

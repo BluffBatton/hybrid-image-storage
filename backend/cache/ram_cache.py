@@ -15,18 +15,17 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from backend.crypto_storage import (
     HEADER_AAD,
     MIN_ENCRYPTED_SIZE,
+    check_sha256,
     decrypt_image,
     load_cold_copy,
     load_key,
-    sha256_bytes,
-    verify_sha256,
 )
 from backend.db.queries import (
     normalize_deployment_id,
@@ -38,7 +37,6 @@ from backend.image_flow import (
     IntegrityMismatchError,
     StorageVerificationError,
 )
-from backend.ipfs_client import IpfsError
 
 
 class CacheError(RuntimeError):
@@ -114,25 +112,7 @@ class CacheStats:
     capacity_violations: int
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "capacity_bytes": self.capacity_bytes,
-            "used_bytes": self.used_bytes,
-            "reserved_bytes": self.reserved_bytes,
-            "available_bytes": self.available_bytes,
-            "entry_count": self.entry_count,
-            "active_reservations": self.active_reservations,
-            "hits": self.hits,
-            "misses": self.misses,
-            "hit_rate": self.hit_rate,
-            "evictions": self.evictions,
-            "puts": self.puts,
-            "rejected_oversize": self.rejected_oversize,
-            "reservations_committed": self.reservations_committed,
-            "reservations_released": self.reservations_released,
-            "max_used_bytes": self.max_used_bytes,
-            "max_total_bytes": self.max_total_bytes,
-            "capacity_violations": self.capacity_violations,
-        }
+        return asdict(self)
 
 
 class RAMCache:
@@ -340,6 +320,15 @@ class RAMCache:
         """Convenience wrapper around try_reserve returning CacheReservation or None."""
         return self.try_reserve(key, expected_bytes, protected_keys=protected_keys).reservation
 
+    def _detach_reservation_locked(self, active: CacheReservation) -> threading.Event | None:
+        """Remove a validated reservation under the lock. Wake waiters only after unlocking."""
+        self._reservations.pop(active.token)
+        self._reserved_bytes -= active.reserved_bytes
+        if self._in_flight_keys.get(active.key) != active.token:
+            return None
+        self._in_flight_keys.pop(active.key)
+        return self._in_flight_events.pop(active.key, None)
+
     def commit_reservation(self, reservation: CacheReservation, encrypted_bytes: bytes) -> bool:
         """Finalize an active reservation with exact-size encrypted bytes and store them as MRU.
 
@@ -365,11 +354,7 @@ class RAMCache:
                     )
 
                 # Always detach reservation atomically whether size matches or mismatches (zero leak).
-                self._reservations.pop(reservation.token)
-                if self._in_flight_keys.get(reservation.key) == reservation.token:
-                    self._in_flight_keys.pop(reservation.key)
-                    wake_event = self._in_flight_events.pop(reservation.key, None)
-                self._reserved_bytes -= active.reserved_bytes
+                wake_event = self._detach_reservation_locked(active)
 
                 if actual_size <= 0 or actual_size != active.reserved_bytes:
                     self._reservations_released += 1
@@ -409,11 +394,7 @@ class RAMCache:
                     return False
                 if active.key != reservation.key or active.reserved_bytes != reservation.reserved_bytes:
                     raise InvalidReservationError("Reservation token does not match presented key/size")
-                self._reservations.pop(reservation.token)
-                if self._in_flight_keys.get(reservation.key) == reservation.token:
-                    self._in_flight_keys.pop(reservation.key)
-                    wake_event = self._in_flight_events.pop(reservation.key, None)
-                self._reserved_bytes -= active.reserved_bytes
+                wake_event = self._detach_reservation_locked(active)
                 self._reservations_released += 1
                 self._check_and_record_invariants_locked()
                 return True
@@ -561,8 +542,8 @@ def _verify_and_decrypt_cached(
             f"Cached encrypted blob for image {image_id} failed AES-256-GCM verification: {exc}"
         ) from exc
 
-    computed_hash = sha256_bytes(plaintext)
-    if not verify_sha256(plaintext, expected_hash):
+    computed_hash, matches = check_sha256(plaintext, expected_hash)
+    if not matches:
         cache.delete(cache_key)
         raise IntegrityMismatchError(
             f"Cached SHA-256 mismatch for image {image_id}: expected 0x{expected_hash.hex()}, "
@@ -640,28 +621,19 @@ def retrieve_image_with_cache(
             if outcome.status == "reserved":
                 reservation = outcome.reservation
                 break
-            if outcome.status == "already_cached":
-                cached_encrypted = cache.get(cache_key)
-                if cached_encrypted is not None:
-                    return _verify_and_decrypt_cached(
-                        cache, cache_key, cached_encrypted, aes_key, expected_hash, t_start
-                    )
-                continue
             if outcome.status == "in_flight":
-                # Wait OUTSIDE global cache lock for the active loader to finish (success or error).
+                # Wait outside the cache lock, then use the same verified read as a concurrent hit.
                 cache.wait_for_in_flight(outcome, timeout=in_flight_wait_timeout)
-                cached_encrypted = cache.get(cache_key)
-                if cached_encrypted is not None:
-                    return _verify_and_decrypt_cached(
-                        cache, cache_key, cached_encrypted, aes_key, expected_hash, t_start
-                    )
-                # Leader failed or entry was evicted; retry once to become the new leader.
-                continue
-            if outcome.status == "oversize":
-                bypass_cache_oversize = True
+            elif outcome.status != "already_cached":
+                # Oversize or insufficient space. Deliver without a reservation.
+                bypass_cache_oversize = outcome.status == "oversize"
                 break
-            # insufficient_space: serve directly without blocking or violating NFR-04.
-            break
+            cached_encrypted = cache.get(cache_key)
+            if cached_encrypted is not None:
+                return _verify_and_decrypt_cached(
+                    cache, cache_key, cached_encrypted, aes_key, expected_hash, t_start
+                )
+            # The leader failed or the entry was evicted. Retry within the same attempt limit.
     else:
         for _attempt in range(3):
             is_leader, ev = cache.acquire_or_wait_unreserved_flight(cache_key)
@@ -679,7 +651,7 @@ def retrieve_image_with_cache(
         try:
             encrypted_bytes = ipfs_cat_fn(cid)
             source = "ipfs"
-        except (IpfsError, Exception) as ipfs_exc:
+        except Exception as ipfs_exc:
             try:
                 encrypted_bytes = load_cold_copy(cold_dir, cid)
                 source = "cold_storage"
@@ -701,8 +673,8 @@ def retrieve_image_with_cache(
                 f"AES-256-GCM decryption failed for image {image_id} (source={source}): {exc}"
             ) from exc
 
-        computed_hash = sha256_bytes(plaintext)
-        if not verify_sha256(plaintext, expected_hash):
+        computed_hash, matches = check_sha256(plaintext, expected_hash)
+        if not matches:
             raise IntegrityMismatchError(
                 f"SHA-256 mismatch for image {image_id}: expected 0x{expected_hash.hex()}, "
                 f"got 0x{computed_hash.hex()}"

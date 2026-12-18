@@ -29,13 +29,13 @@ from backend.api.schemas import (
 )
 from backend.db import (
     UINT256_MAX,
-    QueryValidationError,
     build_live_ml_features,
     get_connection,
     get_image,
+    list_ml_forecasts,
     save_ml_forecast,
 )
-from backend.db.queries import _normalize_rows, ensure_utc_date, normalize_uint256
+from backend.db.queries import ensure_utc_date, normalize_uint256
 from ml.calibration import assign_stratum_ids
 from ml.inference import DemandForecaster, FeatureValidationError, SHAP_ADDITIVITY_TOL, features_equal, validate_feature_record
 from oracle.preparation import (
@@ -229,6 +229,82 @@ def _require_verified_forecaster(state: Any) -> DemandForecaster:
     return forecaster
 
 
+def _read_predictions(
+    config: ApiConfig, *, image_id: int | None, mode: str | None, forecast_date: date | None,
+    limit: int, offset: int = 0,
+) -> list[dict[str, Any]]:
+    try:
+        with get_connection(config.database_url) as conn:
+            return list_ml_forecasts(
+                conn,
+                chain_id=config.expected_chain_id,
+                deployment_id=config.deployment_id,
+                registry_address=config.expected_image_registry,
+                image_id=image_id,
+                mode=mode,
+                forecast_date=forecast_date,
+                limit=limit,
+                offset=offset,
+            )
+    except Exception as exc:
+        LOGGER.warning("Database error reading ml_forecasts for image_id=%s: %s", image_id, type(exc).__name__)
+        raise ImageApiError(
+            "Forecast storage temporarily unavailable",
+            code="database_unavailable",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        ) from exc
+
+
+def _predict_adhoc(forecaster: DemandForecaster, features: dict[str, Any]) -> ForecastResponse:
+    try:
+        validated_features = validate_feature_record(features)
+        pred = forecaster.predict_one(validated_features, include_interval=True, include_shap=True)
+    except FeatureValidationError as exc:
+        raise ImageApiError(str(exc), code="invalid_features", status_code=status.HTTP_422_UNPROCESSABLE_CONTENT) from exc
+    except Exception as exc:
+        LOGGER.warning("ML ad-hoc inference failed: %s", type(exc).__name__)
+        raise ImageApiError("ML inference failed", code="inference_error", status_code=500) from exc
+
+    add_err = float(pred["shap_additivity_error"])
+    if add_err >= SHAP_ADDITIVITY_TOL:
+        raise ImageApiError("SHAP additivity verification failed", code="shap_additivity_error", status_code=500)
+
+    return ForecastResponse(
+        forecast_id=None,
+        persisted=False,
+        image_id=None,
+        mode="adhoc_validation",
+        feature_source="adhoc_request",
+        dataset_image_id=None,
+        forecast_date=None,
+        period_start=None,
+        period_end=None,
+        features=dict(validated_features),
+        raw_prediction=float(pred["raw_prediction"]),
+        predicted_count=float(pred["prediction"]),
+        interval_low=float(pred["lower"]),
+        interval_high=float(pred["upper"]),
+        nominal_coverage=float(pred["nominal_coverage"]),
+        stratum=str(pred["stratum"]),
+        clipped_to_zero=bool(pred["clipped_to_zero"]),
+        model_version=forecaster.config_id,
+        model_sha256=forecaster.model_sha256,
+        base_value=float(pred["shap_base_value"]),
+        shap_contributions=[
+            ShapContributionResponse(
+                feature=str(c["feature"]),  # type: ignore[arg-type]
+                value=float(c["value"]),
+                shap_value=float(c["shap_value"]),
+                abs_shap_value=float(c["abs_shap_value"]),
+            )
+            for c in pred["shap_contributions"]
+        ],
+        shap_additivity_error=add_err,
+        should_cache=None,
+        created_at=datetime.now(timezone.utc),
+    )
+
+
 def build_ml_router(
     *,
     get_app_state_dep: Callable[..., Any],
@@ -270,44 +346,7 @@ def build_ml_router(
         img_num = normalize_uint256(image_id, "image_id") if image_id is not None else None
         f_date = ensure_utc_date(forecast_date, "forecast_date") if forecast_date is not None else None
 
-        try:
-            with get_connection(config.database_url) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        SELECT *
-                        FROM ml_forecasts
-                        WHERE chain_id = %s
-                          AND deployment_id = %s
-                          AND registry_address = %s
-                          AND (%s::text IS NULL OR mode = %s)
-                          AND (%s::numeric IS NULL OR image_id = %s)
-                          AND (%s::date IS NULL OR forecast_date = %s)
-                        ORDER BY forecast_date DESC, created_at DESC, forecast_id DESC
-                        LIMIT %s OFFSET %s
-                        """,
-                        (
-                            config.expected_chain_id,
-                            config.deployment_id,
-                            config.expected_image_registry,
-                            mode,
-                            mode,
-                            img_num,
-                            img_num,
-                            f_date,
-                            f_date,
-                            limit,
-                            offset,
-                        ),
-                    )
-                    rows = _normalize_rows(cur.fetchall())
-        except Exception as exc:
-            LOGGER.warning("Database error listing ml_forecasts: %s", type(exc).__name__)
-            raise ImageApiError(
-                "Forecast storage temporarily unavailable",
-                code="database_unavailable",
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            ) from exc
+        rows = _read_predictions(config, image_id=img_num, mode=mode, forecast_date=f_date, limit=limit, offset=offset)
 
         items = [_forecast_row_to_response(r, forecaster=state.forecaster) for r in rows]
         return ForecastListResponse(
@@ -341,41 +380,7 @@ def build_ml_router(
         config: ApiConfig = state.config
         f_date = ensure_utc_date(forecast_date, "forecast_date") if forecast_date is not None else None
 
-        try:
-            with get_connection(config.database_url) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        SELECT *
-                        FROM ml_forecasts
-                        WHERE chain_id = %s
-                          AND deployment_id = %s
-                          AND registry_address = %s
-                          AND image_id = %s
-                          AND (%s::text IS NULL OR mode = %s)
-                          AND (%s::date IS NULL OR forecast_date = %s)
-                        ORDER BY forecast_date DESC, created_at DESC, forecast_id DESC
-                        LIMIT 1
-                        """,
-                        (
-                            config.expected_chain_id,
-                            config.deployment_id,
-                            config.expected_image_registry,
-                            image_id,
-                            mode,
-                            mode,
-                            f_date,
-                            f_date,
-                        ),
-                    )
-                    rows = _normalize_rows(cur.fetchall())
-        except Exception as exc:
-            LOGGER.warning("Database error reading forecast for image_id=%s: %s", image_id, type(exc).__name__)
-            raise ImageApiError(
-                "Forecast storage temporarily unavailable",
-                code="database_unavailable",
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            ) from exc
+        rows = _read_predictions(config, image_id=image_id, mode=mode, forecast_date=f_date, limit=1)
 
         if not rows:
             raise ImageApiError(
@@ -421,53 +426,7 @@ def build_ml_router(
 
         # Path A: Ad-hoc 5-feature validation & TreeSHAP explanation (strictly validates anomalies, no fake DB row!)
         if payload.features is not None:
-            try:
-                validated_features = validate_feature_record(payload.features)
-                pred = forecaster.predict_one(validated_features, include_interval=True, include_shap=True)
-            except FeatureValidationError as exc:
-                raise ImageApiError(str(exc), code="invalid_features", status_code=status.HTTP_422_UNPROCESSABLE_CONTENT) from exc
-            except Exception as exc:
-                LOGGER.warning("ML ad-hoc inference failed: %s", type(exc).__name__)
-                raise ImageApiError("ML inference failed", code="inference_error", status_code=500) from exc
-
-            add_err = float(pred["shap_additivity_error"])
-            if add_err >= SHAP_ADDITIVITY_TOL:
-                raise ImageApiError("SHAP additivity verification failed", code="shap_additivity_error", status_code=500)
-
-            return ForecastResponse(
-                forecast_id=None,
-                persisted=False,
-                image_id=None,
-                mode="adhoc_validation",
-                feature_source="adhoc_request",
-                dataset_image_id=None,
-                forecast_date=None,
-                period_start=None,
-                period_end=None,
-                features=dict(validated_features),
-                raw_prediction=float(pred["raw_prediction"]),
-                predicted_count=float(pred["prediction"]),
-                interval_low=float(pred["lower"]),
-                interval_high=float(pred["upper"]),
-                nominal_coverage=float(pred["nominal_coverage"]),
-                stratum=str(pred["stratum"]),
-                clipped_to_zero=bool(pred["clipped_to_zero"]),
-                model_version=forecaster.config_id,
-                model_sha256=forecaster.model_sha256,
-                base_value=float(pred["shap_base_value"]),
-                shap_contributions=[
-                    ShapContributionResponse(
-                        feature=str(c["feature"]),  # type: ignore[arg-type]
-                        value=float(c["value"]),
-                        shap_value=float(c["shap_value"]),
-                        abs_shap_value=float(c["abs_shap_value"]),
-                    )
-                    for c in pred["shap_contributions"]
-                ],
-                shap_additivity_error=add_err,
-                should_cache=None,
-                created_at=datetime.now(timezone.utc),
-            )
+            return _predict_adhoc(forecaster, payload.features)
 
         # Path B: Persisted image forecast in active deployment scope (strict live_runtime / synthetic_demo isolation)
         assert payload.image_id is not None
@@ -519,10 +478,8 @@ def build_ml_router(
                         forecast_date=target_date,
                         now=now_utc,
                     )
-                except (QueryValidationError, ValueError) as exc:
+                except ValueError as exc:
                     raise ImageApiError(str(exc), code="feature_extraction_error", status_code=400) from exc
-                features = dict(extracted["features"])
-                feature_source = str(extracted["feature_source"])
                 effective_dataset_id: int | None = None
             else:
                 img_ds_id = image_row.get("dataset_image_id")
@@ -547,9 +504,9 @@ def build_ml_router(
                     )
                 except OraclePreparationError as exc:
                     raise ImageApiError(str(exc), code="invalid_demo_features", status_code=400) from exc
-                features = dict(extracted["features"])
-                feature_source = str(extracted["feature_source"])
 
+            features = dict(extracted["features"])
+            feature_source = str(extracted["feature_source"])
             try:
                 pred = forecaster.predict_one(features, include_interval=True, include_shap=True)
             except FeatureValidationError as exc:
@@ -559,33 +516,17 @@ def build_ml_router(
                 raise ImageApiError("SHAP additivity check failed", code="shap_additivity_error", status_code=500)
 
             # Reuse exact matching persisted forecast if already saved for (scope, image, mode, date, model, features)
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT *
-                    FROM ml_forecasts
-                    WHERE chain_id = %s
-                      AND deployment_id = %s
-                      AND registry_address = %s
-                      AND image_id = %s
-                      AND mode = %s
-                      AND forecast_date = %s
-                      AND model_sha256 = %s
-                    ORDER BY created_at DESC, forecast_id DESC
-                    LIMIT 10
-                    """,
-                    (
-                        config.expected_chain_id,
-                        config.deployment_id,
-                        config.expected_image_registry,
-                        payload.image_id,
-                        payload.mode,
-                        target_date,
-                        forecaster.model_sha256,
-                    ),
-                )
-                existing_rows = _normalize_rows(cur.fetchall())
-
+            existing_rows = list_ml_forecasts(
+                conn,
+                chain_id=config.expected_chain_id,
+                deployment_id=config.deployment_id,
+                registry_address=config.expected_image_registry,
+                image_id=payload.image_id,
+                mode=payload.mode,
+                forecast_date=target_date,
+                model_sha256=forecaster.model_sha256,
+                limit=10,
+            )
             for existing in existing_rows:
                 if features_equal(existing["features_json"], features):
                     return _forecast_row_to_response(existing, forecaster=forecaster)
