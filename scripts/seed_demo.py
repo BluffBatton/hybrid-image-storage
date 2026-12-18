@@ -95,6 +95,18 @@ def format_eth(wei: int) -> str:
     return f"{Decimal(wei) / Decimal(10**18):.6f}".rstrip("0").rstrip(".")
 
 
+def connect_demo(repo_root: Path, network_name: str) -> tuple[DeploymentContext, str, str]:
+    """Check the selected deployment and IPFS before running either demo CLI."""
+    load_env_file(repo_root / ".env")
+    manifest_path = get_manifest_path(repo_root, network_name)
+    rpc_override = os.getenv("ETHEREUM_RPC_URL") if network_name == "localhost" else None
+    ctx = load_deployment(manifest_path, repo_root, rpc_url=rpc_override)
+
+    ipfs_url = os.getenv("IPFS_API_URL", DEFAULT_IPFS_API_URL)
+    kubo_ver = ipfs_version(ipfs_url)
+    return ctx, ipfs_url, kubo_ver
+
+
 def seed_demo_data(
     network_name: str = "localhost",
     count: int = 2,
@@ -105,13 +117,7 @@ def seed_demo_data(
     if count < 1 or count > 5:
         raise ValueError("count must be between 1 and 5")
 
-    load_env_file(repo_root / ".env")
-    manifest_path = get_manifest_path(repo_root, network_name)
-    rpc_override = os.getenv("ETHEREUM_RPC_URL") if network_name == "localhost" else None
-    ctx: DeploymentContext = load_deployment(manifest_path, repo_root, rpc_url=rpc_override)
-
-    ipfs_url = os.getenv("IPFS_API_URL", DEFAULT_IPFS_API_URL)
-    kubo_ver = ipfs_version(ipfs_url)
+    ctx, ipfs_url, kubo_ver = connect_demo(repo_root, network_name)
 
     seed_path = get_seed_manifest_path(repo_root, ctx.network_name)
     check_seed_guard(

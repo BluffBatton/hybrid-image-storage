@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { encodeBytes32String } from 'ethers';
-import { auditWindow, filterAudits, modelVersionLabel, reportHashResult, txHref, uniqueLogs } from '../src/audit.js';
+import { analysisChain } from '../src/ml-chain.js';
+import { auditReader, auditWindow, filterAudits, modelVersionLabel, reportHashResult, txHref, uniqueLogs } from '../src/audit.js';
 import { notificationClient, notificationDetails, notificationPolling } from '../src/notifications.js';
 import { cacheExport, cachePlanRequest, cacheTelemetry, planFields, strategyRows } from '../src/pages/cache.js';
 import { matchRoute } from '../src/router.js';
@@ -135,4 +136,22 @@ test('notification requests do not overlap and logout discards the result of the
   pending.resolve({ unread_count: 9 });
   await first;
   assert.equal(messages, 0);
+});
+
+test('audit and forecast reads reject a different RPC and honour cancellation before querying', async () => {
+  const contracts = ['CacheAuditRegistry', 'ImageRegistry'].map((name) => ({
+    name, abi: [], address: '0x' + '11'.repeat(20),
+  }));
+  const deployment = { chainId: '11155111', contracts };
+  let calls = 0;
+  const wallet = { provider: { async getNetwork() { calls++; return { chainId: 31337n }; } } };
+  const audit = auditReader(deployment, wallet);
+  const forecast = analysisChain(deployment, wallet);
+  const controller = new AbortController();
+  await assert.rejects(audit.summary(controller.signal), /Active RPC is unavailable/);
+  await assert.rejects(forecast.registeredImages(controller.signal), /Wrong RPC network/);
+  controller.abort();
+  await assert.rejects(audit.summary(controller.signal), { name: 'AbortError' });
+  await assert.rejects(forecast.registeredImages(controller.signal), { name: 'AbortError' });
+  assert.equal(calls, 2);
 });

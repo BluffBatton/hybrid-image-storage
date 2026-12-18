@@ -141,7 +141,11 @@ class ProcessJobResult:
 def derive_deployment_id_from_manifest(manifest_path: Path) -> str:
     """Derive a path-safe deterministic deployment_id from a Hardhat deployment manifest."""
     raw = manifest_path.read_bytes()
-    parsed = json.loads(raw.decode("utf-8"))
+    return derive_deployment_id(json.loads(raw.decode("utf-8")), raw)
+
+
+def derive_deployment_id(parsed: Mapping[str, Any], raw: bytes) -> str:
+    """Use the explicit ID or hash the exact manifest bytes, including line endings."""
     if parsed.get("deploymentId"):
         return validate_safe_deployment_id(str(parsed["deploymentId"]))
     network = str(parsed.get("network", "local")).strip().lower()

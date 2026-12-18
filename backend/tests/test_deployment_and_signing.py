@@ -7,10 +7,12 @@ import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from web3 import Web3
 
+from backend import blockchain_client as chain
 from backend.blockchain_client import (
     SEPOLIA_CHAIN_ID,
     BlockchainError,
@@ -186,3 +188,49 @@ def test_live_local_eip1559_signed_transaction() -> None:
     assert record["owner"] == ephemeral.address
     assert record["cid"] == cid
     assert record["original_hash"] == original_hash
+
+
+@pytest.mark.parametrize("failure", [TimeoutError("lost reply"), {"status": 0}])
+def test_no_second_broadcast_on_uncertain_or_reverted_receipt(failure: Any) -> None:
+    w3, fn = Mock(), Mock()
+    sender = "0x" + "ab" * 20
+    wait = w3.eth.wait_for_transaction_receipt
+    wait.side_effect = [failure]
+    with pytest.raises(BlockchainError, match="lost reply|status=0"):
+        _send_and_confirm(w3, fn, sender, value_wei=17, chain_id=31337, receipt_timeout=8)
+    fn.transact.assert_called_once_with({"from": Web3.to_checksum_address(sender), "value": 17})
+    wait.assert_called_once_with(fn.transact.return_value, timeout=8)
+
+
+def test_bound_contract_custom_error_and_full_width_id() -> None:
+    abi = [
+        {"type": "function", "name": "suspendImage", "inputs": [{"type": "uint256", "name": "id"}],
+         "outputs": [], "stateMutability": "nonpayable"},
+        {"type": "error", "name": "ImageNotFound", "inputs": [{"type": "uint256", "name": "id"}]},
+    ]
+    ctx = Mock(chain_id=31337, signer_keys={})
+    ctx.image_registry.abi = abi
+    fn = Web3().eth.contract(abi=abi).functions.suspendImage(2**256 - 1)
+    ctx.image_registry.functions.suspendImage.return_value = fn
+    error = ValueError("execution reverted")
+    error.data = "0x" + Web3.keccak(text="ImageNotFound(uint256)")[:4].hex().upper()
+    fn.transact = Mock(side_effect=error)
+    with pytest.raises(BlockchainError) as caught:
+        chain.suspend_image(ctx, "0x" + "ab" * 20, 2**256 - 1)
+    assert caught.value.error_name == "ImageNotFound" and caught.value.__cause__ is error
+    fn.transact.assert_called_once()
+
+
+@pytest.mark.parametrize("network, attempts", [(31337, 1), (SEPOLIA_CHAIN_ID, 4)])
+def test_read_retry_preserves_last_error(monkeypatch, network: int, attempts: int) -> None:
+    sleep = Mock()
+    monkeypatch.setattr(chain.time, "sleep", sleep)
+    ctx = Mock(chain_id=network)
+    fn = ctx.access_payment.functions.getSale.return_value
+    errors = [TimeoutError(str(i)) for i in range(attempts)]
+    fn.call.side_effect = errors
+    with pytest.raises(BlockchainError) as caught:
+        chain.get_sale_terms(ctx, 2**256 - 1)
+    assert caught.value.__cause__ is errors[-1]
+    assert fn.call.call_count == attempts and sleep.call_count == attempts - 1
+    assert all(args == (2.0,) for args, _ in sleep.call_args_list)

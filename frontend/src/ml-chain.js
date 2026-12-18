@@ -1,10 +1,9 @@
 import { Contract } from 'ethers';
-import { localReadProvider } from './image-contracts.js';
-import { chainId } from './config.js';
+import { checkReadNetwork, readProvider, txHashPattern } from './image-contracts.js';
 import { sameAddress } from './images.js';
 import { utcPeriod } from './ml.js';
 
-export const txHashPattern = /^0x[0-9a-f]{64}$/i;
+export { txHashPattern };
 function sameHash(a, b) {
   const normalize = (value) => typeof value === 'string' ? value.toLowerCase().replace(/^0x/, '') : '';
   const lhs = normalize(a);
@@ -27,7 +26,7 @@ export function matchesAudit(record, job, forecast) {
 }
 
 export function analysisChain(deployment, wallet) {
-  const provider = deployment.chainId === '31337' ? localReadProvider : wallet.provider;
+  const provider = readProvider(deployment, wallet);
   const contract = (name) => {
     const entry = deployment.contracts.find((item) => item.name === name);
     return new Contract(entry.address, entry.abi, provider);
@@ -35,11 +34,7 @@ export function analysisChain(deployment, wallet) {
   const audit = contract('CacheAuditRegistry');
   const registry = contract('ImageRegistry');
 
-  async function check(signal) {
-    signal.throwIfAborted();
-    if (!provider || chainId((await provider.getNetwork()).chainId) !== deployment.chainId) throw new Error('Wrong RPC network');
-    signal.throwIfAborted();
-  }
+  const check = (signal) => checkReadNetwork(provider, deployment.chainId, signal, 'Wrong RPC network');
 
   return {
     async registeredImages(signal) {

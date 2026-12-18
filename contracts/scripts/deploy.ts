@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { BaseContract } from "ethers";
 import { network } from "hardhat";
 
 const LOCAL_CHAIN_ID = 31337;
@@ -36,6 +37,22 @@ function resolveSepoliaAddress(
     throw new Error(`Refusing well-known Hardhat test address ${resolved} on Sepolia`);
   }
   return resolved;
+}
+
+async function confirmDeployment(name: string, contract: BaseContract, constructorArgs: string[]) {
+  const receipt = await contract.deploymentTransaction()!.wait();
+  if (!receipt || receipt.status !== 1) {
+    throw new Error(`${name} deployment transaction failed`);
+  }
+  return {
+    address: await contract.getAddress(),
+    contractFqn: `contracts/${name}.sol:${name}`,
+    artifact: `contracts/artifacts/contracts/${name}.sol/${name}.json`,
+    constructorArgs,
+    txHash: receipt.hash,
+    blockNumber: receipt.blockNumber,
+    gasUsed: Number(receipt.gasUsed),
+  };
 }
 
 async function main() {
@@ -106,36 +123,21 @@ async function main() {
   // 1. Deploy ImageRegistry(admin, pauser)
   const imageRegistryArgs = [adminAddr, pauserAddr];
   const imageRegistry = await ethers.deployContract("ImageRegistry", imageRegistryArgs, deployer);
-  const irReceipt = await imageRegistry.deploymentTransaction()!.wait();
-  if (!irReceipt || irReceipt.status !== 1) {
-    throw new Error("ImageRegistry deployment transaction failed");
-  }
-  const imageRegistryAddress = await imageRegistry.getAddress();
+  const imageInfo = await confirmDeployment("ImageRegistry", imageRegistry, imageRegistryArgs);
 
   // 2. Deploy AccessPayment(imageRegistry, admin, pauser)
-  const accessPaymentArgs = [imageRegistryAddress, adminAddr, pauserAddr];
+  const accessPaymentArgs = [imageInfo.address, adminAddr, pauserAddr];
   const accessPayment = await ethers.deployContract("AccessPayment", accessPaymentArgs, deployer);
-  const apReceipt = await accessPayment.deploymentTransaction()!.wait();
-  if (!apReceipt || apReceipt.status !== 1) {
-    throw new Error("AccessPayment deployment transaction failed");
-  }
-  const accessPaymentAddress = await accessPayment.getAddress();
+  const paymentInfo = await confirmDeployment("AccessPayment", accessPayment, accessPaymentArgs);
 
   // 3. Deploy CacheAuditRegistry(admin, pauser, oracle)
   const cacheAuditArgs = [adminAddr, pauserAddr, oracleAddr];
   const cacheAuditRegistry = await ethers.deployContract("CacheAuditRegistry", cacheAuditArgs, deployer);
-  const caReceipt = await cacheAuditRegistry.deploymentTransaction()!.wait();
-  if (!caReceipt || caReceipt.status !== 1) {
-    throw new Error("CacheAuditRegistry deployment transaction failed");
-  }
-  const cacheAuditRegistryAddress = await cacheAuditRegistry.getAddress();
+  const auditInfo = await confirmDeployment("CacheAuditRegistry", cacheAuditRegistry, cacheAuditArgs);
 
   // Post-deploy verification: bytecode, wiring, roles, and clean initial state
-  for (const [name, address] of [
-    ["ImageRegistry", imageRegistryAddress],
-    ["AccessPayment", accessPaymentAddress],
-    ["CacheAuditRegistry", cacheAuditRegistryAddress],
-  ] as const) {
+  const contracts = { ImageRegistry: imageInfo, AccessPayment: paymentInfo, CacheAuditRegistry: auditInfo };
+  for (const [name, { address }] of Object.entries(contracts)) {
     const code = await ethers.provider.getCode(address);
     if (!code || code === "0x") {
       throw new Error(`No bytecode found for ${name} at ${address}`);
@@ -156,7 +158,7 @@ async function main() {
   }
 
   if (
-    (await accessPayment.imageRegistry()) !== imageRegistryAddress ||
+    (await accessPayment.imageRegistry()) !== imageInfo.address ||
     !(await accessPayment.hasRole(defaultAdminRole, adminAddr)) ||
     !(await accessPayment.hasRole(pauserRole, pauserAddr)) ||
     (await accessPayment.paused())
@@ -197,35 +199,7 @@ async function main() {
       optimizer: { enabled: true, runs: 200 },
       openzeppelin: pkg.dependencies["@openzeppelin/contracts"],
     },
-    contracts: {
-      ImageRegistry: {
-        address: imageRegistryAddress,
-        contractFqn: "contracts/ImageRegistry.sol:ImageRegistry",
-        artifact: "contracts/artifacts/contracts/ImageRegistry.sol/ImageRegistry.json",
-        constructorArgs: imageRegistryArgs,
-        txHash: irReceipt.hash,
-        blockNumber: irReceipt.blockNumber,
-        gasUsed: Number(irReceipt.gasUsed),
-      },
-      AccessPayment: {
-        address: accessPaymentAddress,
-        contractFqn: "contracts/AccessPayment.sol:AccessPayment",
-        artifact: "contracts/artifacts/contracts/AccessPayment.sol/AccessPayment.json",
-        constructorArgs: accessPaymentArgs,
-        txHash: apReceipt.hash,
-        blockNumber: apReceipt.blockNumber,
-        gasUsed: Number(apReceipt.gasUsed),
-      },
-      CacheAuditRegistry: {
-        address: cacheAuditRegistryAddress,
-        contractFqn: "contracts/CacheAuditRegistry.sol:CacheAuditRegistry",
-        artifact: "contracts/artifacts/contracts/CacheAuditRegistry.sol/CacheAuditRegistry.json",
-        constructorArgs: cacheAuditArgs,
-        txHash: caReceipt.hash,
-        blockNumber: caReceipt.blockNumber,
-        gasUsed: Number(caReceipt.gasUsed),
-      },
-    },
+    contracts,
     accounts: {
       deployer: deployerAddr,
       admin: adminAddr,
@@ -240,9 +214,9 @@ async function main() {
   writeFileSync(outputPath, JSON.stringify(manifest, null, 2) + "\n", "utf-8");
 
   console.log(`Deployed to network=${networkName} chainId=${chainId}`);
-  console.log(`ImageRegistry:      ${imageRegistryAddress} (tx=${irReceipt.hash}, gas=${irReceipt.gasUsed})`);
-  console.log(`AccessPayment:      ${accessPaymentAddress} (tx=${apReceipt.hash}, gas=${apReceipt.gasUsed})`);
-  console.log(`CacheAuditRegistry: ${cacheAuditRegistryAddress} (tx=${caReceipt.hash}, gas=${caReceipt.gasUsed})`);
+  console.log(`ImageRegistry:      ${imageInfo.address} (tx=${imageInfo.txHash}, gas=${imageInfo.gasUsed})`);
+  console.log(`AccessPayment:      ${paymentInfo.address} (tx=${paymentInfo.txHash}, gas=${paymentInfo.gasUsed})`);
+  console.log(`CacheAuditRegistry: ${auditInfo.address} (tx=${auditInfo.txHash}, gas=${auditInfo.gasUsed})`);
   console.log(`Saved deployment manifest: ${outputPath}`);
 }
 

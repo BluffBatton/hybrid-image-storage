@@ -115,59 +115,28 @@ def _probe_ethereum(
         block_number = int(active_ctx.w3.eth.block_number)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
+        detail = None
         if actual_chain_id != int(config.expected_chain_id):
-            return (
-                EthereumComponentHealth(
-                    status="degraded",
-                    network=config.network,
-                    expected_chain_id=config.expected_chain_id,
-                    actual_chain_id=actual_chain_id,
-                    deployment_id=config.deployment_id,
-                    block_number=block_number,
-                    contracts=public_contracts,
-                    latency_ms=latency_ms,
-                    detail="Connected RPC chainId does not match expected network",
-                ),
-                None,
-            )
+            detail = "Connected RPC chainId does not match expected network"
+        else:
+            # A Hardhat reset can remove bytecode after startup.
+            for name, address in public_contracts.items():
+                if not active_ctx.w3.eth.get_code(address):
+                    detail = f"Contract bytecode missing for {name} on active RPC"
+                    break
 
-        # Verify expected contract addresses still have deployed bytecode (detects Hardhat reset!).
-        for name, expected_addr in (
-            ("ImageRegistry", config.expected_image_registry),
-            ("AccessPayment", config.expected_access_payment),
-            ("CacheAuditRegistry", config.expected_audit_registry),
-        ):
-            checksum = Web3.to_checksum_address(expected_addr)
-            code = active_ctx.w3.eth.get_code(checksum)
-            if not code:
-                return (
-                    EthereumComponentHealth(
-                        status="degraded",
-                        network=config.network,
-                        expected_chain_id=config.expected_chain_id,
-                        actual_chain_id=actual_chain_id,
-                        deployment_id=config.deployment_id,
-                        block_number=block_number,
-                        contracts=public_contracts,
-                        latency_ms=latency_ms,
-                        detail=f"Contract bytecode missing for {name} on active RPC",
-                    ),
-                    None,
-                )
-
-        return (
-            EthereumComponentHealth(
-                status="healthy",
-                network=config.network,
-                expected_chain_id=config.expected_chain_id,
-                actual_chain_id=actual_chain_id,
-                deployment_id=config.deployment_id,
-                block_number=block_number,
-                contracts=public_contracts,
-                latency_ms=latency_ms,
-            ),
-            active_ctx,
+        health = EthereumComponentHealth(
+            status="degraded" if detail else "healthy",
+            network=config.network,
+            expected_chain_id=config.expected_chain_id,
+            actual_chain_id=actual_chain_id,
+            deployment_id=config.deployment_id,
+            block_number=block_number,
+            contracts=public_contracts,
+            latency_ms=latency_ms,
+            detail=detail,
         )
+        return health, None if detail else active_ctx
     except Exception as exc:
         LOGGER.warning("Ethereum RPC health probe failed: %s", type(exc).__name__)
         return (

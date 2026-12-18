@@ -10,6 +10,7 @@ Uses:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -37,6 +38,7 @@ from backend.api import (
     require_operator,
     verify_session_token,
 )
+from backend.api.health import _probe_ethereum
 from backend.blockchain_client import LOCAL_CHAIN_ID, SEPOLIA_CHAIN_ID, load_env_file
 from backend.db import (
     assert_test_database_url,
@@ -850,3 +852,38 @@ def test_jwt_strict_alg_none_type_checks_and_non_ascii_never_500(
         # Raw Latin-1 non-ASCII bytes in Authorization header MUST return 401 (never 500!)
         resp_latin1 = client.get("/api/auth/me", headers=[(b"authorization", b"Bearer abc.\xe9\xe9\xe9.xyz")])
         assert resp_latin1.status_code == 401
+
+
+def test_manifest_identity_and_live_code_checks(clean_db: str, manifest_file: Path) -> None:
+    env = {
+        "DATABASE_URL": clean_db,
+        "DEPLOYMENT_MANIFEST_PATH": str(manifest_file),
+        "API_AUTH_SECRET": TEST_AUTH_SECRET,
+    }
+    raw = manifest_file.read_bytes() + b"\r\n"
+    manifest_file.write_bytes(raw)
+    config = ApiConfig.from_env(env, load_dotenv=False)
+    assert config.deployment_id == "localhost-" + hashlib.sha256(raw).hexdigest()[:12]
+    ctx = _FakeDeploymentCtx(active_oracle=REG_AUDIT_ADDR)
+    seen = []
+
+    def get_code(address: str) -> bytes:
+        seen.append(address)
+        return b"" if address == Web3.to_checksum_address(REG_ACCESS_ADDR) else b"code"
+
+    ctx.w3.eth.get_code = get_code
+    health, active = _probe_ethereum(config, ctx)
+    assert active is None and health.status == "degraded"
+    assert health.detail == "Contract bytecode missing for AccessPayment on active RPC"
+    assert seen == [health.contracts["ImageRegistry"], health.contracts["AccessPayment"]]
+
+    ctx.w3.eth.chain_id = 1
+    seen.clear()
+    health, active = _probe_ethereum(config, ctx)
+    assert active is None and health.actual_chain_id == 1 and not seen
+    assert health.detail == "Connected RPC chainId does not match expected network"
+
+    data = json.loads(raw)
+    data["deploymentId"] = DEP_MAIN
+    manifest_file.write_text(json.dumps(data), encoding="utf-8")
+    assert ApiConfig.from_env(env, load_dotenv=False).deployment_id == DEP_MAIN

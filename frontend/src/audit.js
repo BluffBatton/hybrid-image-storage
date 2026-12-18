@@ -1,8 +1,6 @@
 import { Contract } from 'ethers';
-import { chainId } from './config.js';
-import { localReadProvider } from './image-contracts.js';
+import { checkReadNetwork, readProvider, txHashPattern } from './image-contracts.js';
 import { sha256, verifyHashes } from './integrity.js';
-import { txHashPattern } from './ml-chain.js';
 
 export const auditPageSize = 8;
 export const eventWindow = 512;
@@ -49,16 +47,12 @@ export async function reportHashResult(readRecord, readBytes, signal) {
 }
 
 export function auditReader(deployment, wallet) {
-  const provider = deployment.chainId === '31337' ? localReadProvider : wallet.provider;
+  const provider = readProvider(deployment, wallet);
   const entries = deployment.contracts.map((item) => ({ ...item, contract: new Contract(item.address, item.abi, provider) }));
   const registry = entries.find((item) => item.name === 'CacheAuditRegistry');
   const audit = registry.contract;
 
-  async function check(signal) {
-    signal.throwIfAborted();
-    if (!provider || chainId((await provider.getNetwork()).chainId) !== deployment.chainId) throw new Error('Active RPC is unavailable.');
-    signal.throwIfAborted();
-  }
+  const check = (signal) => checkReadNetwork(provider, deployment.chainId, signal, 'Active RPC is unavailable.');
 
   function eventRow(entry, log) {
     const args = Object.fromEntries(log.fragment.inputs.map((input, index) => [input.name || `arg${index + 1}`, String(log.args[index])]));

@@ -16,6 +16,7 @@ from web3.logs import DISCARD
 
 LOCAL_CHAIN_ID = 31337
 SEPOLIA_CHAIN_ID = 11155111
+CONTRACT_NAMES = ("ImageRegistry", "AccessPayment", "CacheAuditRegistry")
 ALLOWED_NETWORKS = {
     "localhost": LOCAL_CHAIN_ID,
     "sepolia": SEPOLIA_CHAIN_ID,
@@ -207,7 +208,7 @@ def load_deployment(
         )
 
     contracts: dict[str, Contract] = {}
-    for name in ("ImageRegistry", "AccessPayment", "CacheAuditRegistry"):
+    for name in CONTRACT_NAMES:
         entry = config["contracts"][name]
         address = Web3.to_checksum_address(entry["address"])
         code = w3.eth.get_code(address)
@@ -231,9 +232,7 @@ def load_deployment(
     should_load_env = (
         actual_chain_id == SEPOLIA_CHAIN_ID if load_env_signers is None else load_env_signers
     )
-    resolved_keys: dict[str, str] = {}
-    if should_load_env:
-        resolved_keys.update(resolve_signer_keys(accounts, actual_chain_id))
+    resolved_keys = resolve_signer_keys(accounts, actual_chain_id) if should_load_env else {}
     if signer_keys:
         for addr, pk in signer_keys.items():
             resolved_keys[addr.lower()] = pk
@@ -276,11 +275,8 @@ def _decode_custom_error_name(abi: list[dict[str, Any]] | None, exc: Exception) 
     """Identify the Solidity custom error name from a web3.py revert exception and ABI."""
     if not abi:
         return None
-    parts = [str(exc)]
     raw_data = getattr(exc, "data", None)
-    if raw_data is not None:
-        parts.append(str(raw_data))
-    combined = " ".join(parts)
+    combined = str(exc) if raw_data is None else f"{exc} {raw_data}"
     combined_lower = combined.lower()
 
     for item in abi:
@@ -289,7 +285,7 @@ def _decode_custom_error_name(abi: list[dict[str, Any]] | None, exc: Exception) 
         name = str(item.get("name", ""))
         if not name:
             continue
-        if f"'{name}(" in combined or f'"{name}(' in combined or f"{name}(" in combined:
+        if f"{name}(" in combined:
             return name
         input_types = ",".join(str(inp["type"]) for inp in item.get("inputs", []))
         selector = "0x" + Web3.keccak(text=f"{name}({input_types})")[:4].hex()
@@ -348,18 +344,16 @@ def _send_and_confirm(
             f"Local private key is required to sign transactions for {checksum_sender} on Sepolia"
         )
 
+    params = {"from": checksum_sender, "value": value_wei}
     try:
         if private_key is not None:
             nonce = w3.eth.get_transaction_count(checksum_sender, "pending")
-            estimated_gas = int(
-                tx_func.estimate_gas({"from": checksum_sender, "value": value_wei})
-            )
+            estimated_gas = int(tx_func.estimate_gas(params.copy()))
             gas_limit = (estimated_gas * 12) // 10 + 10_000
             priority_fee, max_fee = _compute_eip1559_fees(w3)
             tx = tx_func.build_transaction(
                 {
-                    "from": checksum_sender,
-                    "value": value_wei,
+                    **params,
                     "nonce": nonce,
                     "gas": gas_limit,
                     "maxPriorityFeePerGas": priority_fee,
@@ -371,7 +365,7 @@ def _send_and_confirm(
             signed = w3.eth.account.sign_transaction(tx, private_key=private_key)
             tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
         else:
-            tx_hash = tx_func.transact({"from": checksum_sender, "value": value_wei})
+            tx_hash = tx_func.transact(params)
         receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=receipt_timeout)
     except BlockchainError:
         raise
@@ -402,37 +396,36 @@ def _send_and_confirm(
 
 def _call_read(ctx: DeploymentContext, call_fn: Any) -> Any:
     """Execute a read-only eth_call with short retry on Sepolia for load-balanced RPC lag."""
-    attempts = 4 if ctx.chain_id == SEPOLIA_CHAIN_ID else 1
-    last_exc: Exception | None = None
-    for idx in range(attempts):
+    retries = 3 if ctx.chain_id == SEPOLIA_CHAIN_ID else 0
+    for _ in range(retries):
         try:
             return call_fn.call()
-        except Exception as exc:
-            last_exc = exc
-            if idx + 1 < attempts:
-                time.sleep(2.0)
-    assert last_exc is not None
-    raise last_exc
+        except Exception:
+            time.sleep(2.0)
+    return call_fn.call()
 
 
 def _send_ctx(
-    ctx: DeploymentContext,
-    tx_func: Any,
-    sender: str,
-    value_wei: int = 0,
-    abi: list[dict[str, Any]] | None = None,
+    ctx: DeploymentContext, tx_func: Any, sender: str, value_wei: int = 0
 ) -> Any:
-    checksum_sender = Web3.to_checksum_address(sender)
-    private_key = ctx.signer_keys.get(checksum_sender.lower())
+    """Use the bound Web3 function's contract ABI for revert decoding."""
+    sender = Web3.to_checksum_address(sender)
     return _send_and_confirm(
         ctx.w3,
         tx_func,
-        sender=checksum_sender,
+        sender=sender,
         value_wei=value_wei,
-        abi=abi,
-        private_key=private_key,
+        abi=tx_func.contract_abi,
+        private_key=ctx.signer_keys.get(sender.lower()),
         chain_id=ctx.chain_id,
     )
+
+
+def _confirmed_id(event: Any, receipt: Mapping[str, Any], field: str) -> tuple[int, str]:
+    events = event.process_receipt(receipt, errors=DISCARD)
+    if not events:
+        raise BlockchainError(f"{event.event_name} event missing from confirmed receipt")
+    return int(events[0]["args"][field]), _format_tx_hash(receipt)
 
 
 def get_tx_gas_used(ctx: DeploymentContext, tx_hash: str) -> int:
@@ -458,13 +451,8 @@ def register_image_on_chain(
         ctx,
         ctx.image_registry.functions.registerImage(cid, original_hash),
         sender=owner,
-        abi=ctx.image_registry.abi,
     )
-    events = ctx.image_registry.events.ImageRegistered().process_receipt(receipt, errors=DISCARD)
-    if not events:
-        raise BlockchainError("ImageRegistered event missing from confirmed receipt")
-    image_id = int(events[0]["args"]["imageId"])
-    return image_id, _format_tx_hash(receipt)
+    return _confirmed_id(ctx.image_registry.events.ImageRegistered(), receipt, "imageId")
 
 
 def get_image_record(ctx: DeploymentContext, image_id: int) -> dict[str, Any]:
@@ -510,36 +498,20 @@ def get_sale_terms(ctx: DeploymentContext, image_id: int) -> tuple[int, bool]:
 def set_sale(
     ctx: DeploymentContext, owner: str, image_id: int, price_wei: int, enabled: bool
 ) -> str:
-    receipt = _send_ctx(
-        ctx,
-        ctx.access_payment.functions.setSale(image_id, price_wei, enabled),
-        sender=owner,
-        abi=ctx.access_payment.abi,
-    )
-    return _format_tx_hash(receipt)
+    fn = ctx.access_payment.functions.setSale(image_id, price_wei, enabled)
+    return _format_tx_hash(_send_ctx(ctx, fn, owner))
 
 
 def buy_access(
     ctx: DeploymentContext, buyer: str, image_id: int, price_wei: int, deadline: int
 ) -> str:
-    receipt = _send_ctx(
-        ctx,
-        ctx.access_payment.functions.buyAccess(image_id, deadline),
-        sender=buyer,
-        value_wei=price_wei,
-        abi=ctx.access_payment.abi,
-    )
-    return _format_tx_hash(receipt)
+    fn = ctx.access_payment.functions.buyAccess(image_id, deadline)
+    return _format_tx_hash(_send_ctx(ctx, fn, buyer, value_wei=price_wei))
 
 
 def revoke_access(ctx: DeploymentContext, owner: str, image_id: int, user: str) -> str:
-    receipt = _send_ctx(
-        ctx,
-        ctx.access_payment.functions.revokeAccess(image_id, Web3.to_checksum_address(user)),
-        sender=owner,
-        abi=ctx.access_payment.abi,
-    )
-    return _format_tx_hash(receipt)
+    fn = ctx.access_payment.functions.revokeAccess(image_id, Web3.to_checksum_address(user))
+    return _format_tx_hash(_send_ctx(ctx, fn, owner))
 
 
 def get_payment_balance(ctx: DeploymentContext, account: str) -> int:
@@ -556,41 +528,25 @@ def get_payment_balance(ctx: DeploymentContext, account: str) -> int:
 
 def withdraw_funds(ctx: DeploymentContext, owner: str, amount_wei: int) -> str:
     """Call AccessPayment.withdraw(amountWei), confirm status == 1, and return txHash."""
-    receipt = _send_ctx(
-        ctx,
-        ctx.access_payment.functions.withdraw(amount_wei),
-        sender=owner,
-        abi=ctx.access_payment.abi,
-    )
-    return _format_tx_hash(receipt)
+    fn = ctx.access_payment.functions.withdraw(amount_wei)
+    return _format_tx_hash(_send_ctx(ctx, fn, owner))
 
 
 def suspend_image(ctx: DeploymentContext, owner: str, image_id: int) -> str:
-    receipt = _send_ctx(
-        ctx,
-        ctx.image_registry.functions.suspendImage(image_id),
-        sender=owner,
-        abi=ctx.image_registry.abi,
-    )
-    return _format_tx_hash(receipt)
+    fn = ctx.image_registry.functions.suspendImage(image_id)
+    return _format_tx_hash(_send_ctx(ctx, fn, owner))
 
 
 def activate_image(ctx: DeploymentContext, owner: str, image_id: int) -> str:
-    receipt = _send_ctx(
-        ctx,
-        ctx.image_registry.functions.activateImage(image_id),
-        sender=owner,
-        abi=ctx.image_registry.abi,
-    )
-    return _format_tx_hash(receipt)
+    fn = ctx.image_registry.functions.activateImage(image_id)
+    return _format_tx_hash(_send_ctx(ctx, fn, owner))
 
 
 def set_contract_paused(
     ctx: DeploymentContext, contract: Contract, pauser: str, paused: bool
 ) -> str:
     fn = contract.functions.pause() if paused else contract.functions.unpause()
-    receipt = _send_ctx(ctx, fn, sender=pauser, abi=contract.abi)
-    return _format_tx_hash(receipt)
+    return _format_tx_hash(_send_ctx(ctx, fn, pauser))
 
 
 def image_exists(ctx: DeploymentContext, image_id: int) -> bool:
@@ -648,15 +604,8 @@ def publish_audit_on_chain(
         ctx,
         ctx.cache_audit_registry.functions.publishAudit(payload),
         sender=oracle_sender,
-        abi=ctx.cache_audit_registry.abi,
     )
-    events = ctx.cache_audit_registry.events.AuditPublished().process_receipt(
-        receipt, errors=DISCARD
-    )
-    if not events:
-        raise BlockchainError("AuditPublished event missing from confirmed receipt")
-    audit_id = int(events[0]["args"]["auditId"])
-    return audit_id, _format_tx_hash(receipt)
+    return _confirmed_id(ctx.cache_audit_registry.events.AuditPublished(), receipt, "auditId")
 
 
 def get_audit_record(ctx: DeploymentContext, audit_id: int) -> dict[str, Any]:
@@ -695,10 +644,5 @@ def get_audit_record(ctx: DeploymentContext, audit_id: int) -> dict[str, Any]:
 
 def replace_oracle_on_chain(ctx: DeploymentContext, admin_sender: str, new_oracle: str) -> str:
     """Atomically replace the active oracle in CacheAuditRegistry via DEFAULT_ADMIN_ROLE."""
-    receipt = _send_ctx(
-        ctx,
-        ctx.cache_audit_registry.functions.replaceOracle(Web3.to_checksum_address(new_oracle)),
-        sender=admin_sender,
-        abi=ctx.cache_audit_registry.abi,
-    )
-    return _format_tx_hash(receipt)
+    fn = ctx.cache_audit_registry.functions.replaceOracle(Web3.to_checksum_address(new_oracle))
+    return _format_tx_hash(_send_ctx(ctx, fn, admin_sender))

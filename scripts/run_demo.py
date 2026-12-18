@@ -27,13 +27,10 @@ from backend.blockchain_client import (
     explorer_tx_url,
     get_active_oracle,
     get_image_record,
-    get_manifest_path,
     get_payment_balance,
     get_sale_terms,
     get_tx_gas_used,
     has_oracle_role,
-    load_deployment,
-    load_env_file,
     replace_oracle_on_chain,
     revoke_access,
     set_contract_paused,
@@ -41,7 +38,7 @@ from backend.blockchain_client import (
 )
 from backend.crypto_storage import sha256_hex, verify_sha256
 from backend.image_flow import AccessDeniedError, retrieve_and_verify_image
-from backend.ipfs_client import DEFAULT_IPFS_API_URL, ipfs_add_and_pin, ipfs_cat, ipfs_version
+from backend.ipfs_client import ipfs_add_and_pin, ipfs_cat
 from oracle.mock_oracle import (
     DEFAULT_DATASET_IMAGE_ID,
     DEFAULT_FORECAST_DATE,
@@ -53,7 +50,7 @@ from oracle.mock_oracle import (
     publish_mock_audit,
     verify_published_report,
 )
-from scripts.seed_demo import format_eth, get_seed_manifest_path
+from scripts.seed_demo import connect_demo, format_eth, get_seed_manifest_path
 
 IMAGE_STATUS_ACTIVE = 1  # ImageRegistry.ImageStatus { Unregistered=0, Active=1, Suspended=2 }
 
@@ -143,13 +140,7 @@ def run_full_demo(
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
     """Execute all 17 steps of the Lab 2 main scenario and return structured summary."""
-    load_env_file(repo_root / ".env")
-    manifest_path = get_manifest_path(repo_root, network_name)
-    rpc_override = os.getenv("ETHEREUM_RPC_URL") if network_name == "localhost" else None
-    ctx = load_deployment(manifest_path, repo_root, rpc_url=rpc_override)
-
-    ipfs_url = os.getenv("IPFS_API_URL", DEFAULT_IPFS_API_URL)
-    kubo_ver = ipfs_version(ipfs_url)
+    ctx, ipfs_url, kubo_ver = connect_demo(repo_root, network_name)
     cold_dir = Path(os.getenv("COLD_STORAGE_DIR", str(repo_root / "runtime" / "cold")))
     keys_dir = Path(os.getenv("FILE_KEYS_DIR", str(repo_root / "runtime" / "keys")))
     oracle_dir = repo_root / "runtime" / "oracle"

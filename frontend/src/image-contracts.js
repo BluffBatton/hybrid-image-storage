@@ -7,7 +7,7 @@ const MAX_UINT128 = (1n << 128n) - 1n;
 const LOG_BLOCKS = 5_000;
 const PURCHASE_SECONDS = 300n;
 const RECEIPT_TIMEOUT_MS = 90_000;
-const hashPattern = /^0x[0-9a-f]{64}$/i;
+export const txHashPattern = /^0x[0-9a-f]{64}$/i;
 
 export const localReadProvider = new JsonRpcProvider(
   import.meta.env?.VITE_LOCAL_RPC_URL || 'http://127.0.0.1:8545',
@@ -76,10 +76,16 @@ export function recipientAddress(value) {
   return address;
 }
 
-async function checkedNetwork(provider, expected) {
+export function readProvider(deployment, wallet) {
+  return deployment.chainId === '31337' ? localReadProvider : wallet.provider;
+}
+
+export async function checkReadNetwork(provider, expected, signal, message, ErrorType = Error) {
+  signal.throwIfAborted();
   if (!provider || chainId((await provider.getNetwork()).chainId) !== expected) {
-    throw new ImageActionError('Connect a wallet on the active network to continue.');
+    throw new ErrorType(message);
   }
+  signal.throwIfAborted();
 }
 
 export function applyAccessEvents(events) {
@@ -111,17 +117,15 @@ async function queryLogs(provider, contract, topics, fromBlock, toBlock, signal)
 
 export function imageChain(deployment, wallet, { address, signal, isAuthorized }) {
   const local = deployment.chainId === '31337';
-  const provider = local ? localReadProvider : wallet.provider;
-  const byName = (name) => deployment.contracts.find((entry) => entry.name === name);
-  const registry = new Contract(byName('ImageRegistry').address, byName('ImageRegistry').abi, provider);
-  const payment = new Contract(byName('AccessPayment').address, byName('AccessPayment').abi, provider);
+  const provider = readProvider(deployment, wallet);
+  const imageEntry = deployment.contracts.find((entry) => entry.name === 'ImageRegistry');
+  const paymentEntry = deployment.contracts.find((entry) => entry.name === 'AccessPayment');
+  const registry = new Contract(imageEntry.address, imageEntry.abi, provider);
+  const payment = new Contract(paymentEntry.address, paymentEntry.abi, provider);
   const contracts = [registry, payment];
 
-  async function checkRead() {
-    signal.throwIfAborted();
-    await checkedNetwork(provider, deployment.chainId);
-    signal.throwIfAborted();
-  }
+  const checkRead = () => checkReadNetwork(provider, deployment.chainId, signal,
+    'Connect a wallet on the active network to continue.', ImageActionError);
 
   async function writer(contract, ownerImage) {
     signal.throwIfAborted();
@@ -237,8 +241,8 @@ export function imageChain(deployment, wallet, { address, signal, isAuthorized }
     async accessRights(images) {
       if (!images.length) return [];
       const head = await this.latestBlock();
-      const from = byName('AccessPayment').deploymentTx;
-      const block = hashPattern.test(from ?? '') ? await provider.getTransactionReceipt(from) : null;
+      const from = paymentEntry.deploymentTx;
+      const block = txHashPattern.test(from ?? '') ? await provider.getTransactionReceipt(from) : null;
       if (!local && !block) throw new ImageActionError('The contract deployment block could not be verified.');
       const ids = images.map((image) => image.image_id);
       const topics = ['AccessGranted', 'AccessPurchased', 'AccessRevoked'].map((name) => payment.interface.getEvent(name).topicHash);

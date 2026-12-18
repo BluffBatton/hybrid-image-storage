@@ -14,6 +14,7 @@ from pathlib import Path
 
 from backend.blockchain_client import (
     ALLOWED_NETWORKS,
+    CONTRACT_NAMES,
     LOCAL_CHAIN_ID,
     get_manifest_path,
     load_env_file,
@@ -24,7 +25,7 @@ from backend.ipfs_client import DEFAULT_IPFS_API_URL
 from ml.config import DEFAULT_ARTIFACTS_DIR, DEFAULT_TRUSTED_MANIFEST_PATH, REPO_ROOT
 from oracle.preparation import DEFAULT_ORACLE_ARTIFACTS_DIR
 from oracle.reports import validate_safe_deployment_id
-from oracle.service import derive_deployment_id_from_manifest
+from oracle.service import derive_deployment_id
 
 DEFAULT_CACHE_CAPACITY_BYTES = 64 * 1024 * 1024  # 64 MiB
 DEFAULT_AUTH_DOMAIN = "Hybrid Storage"
@@ -213,7 +214,8 @@ class ApiConfig:
                 f"Deployment manifest not found for network={network}: {manifest_path.name}"
             )
         try:
-            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest_bytes = manifest_path.read_bytes()
+            manifest_data = json.loads(manifest_bytes.decode("utf-8"))
         except Exception as exc:
             raise ApiConfigError(f"Failed to parse deployment manifest {manifest_path.name}: {exc}") from exc
 
@@ -227,15 +229,10 @@ class ApiConfig:
         if not isinstance(contracts_cfg, Mapping):
             raise ApiConfigError("Deployment manifest missing 'contracts' object")
         try:
-            exp_img_reg = normalize_eth_address(
-                str(contracts_cfg["ImageRegistry"]["address"]), "ImageRegistry"
-            )
-            exp_access = normalize_eth_address(
-                str(contracts_cfg["AccessPayment"]["address"]), "AccessPayment"
-            )
-            exp_audit = normalize_eth_address(
-                str(contracts_cfg["CacheAuditRegistry"]["address"]), "CacheAuditRegistry"
-            )
+            addresses = {
+                name: normalize_eth_address(str(contracts_cfg[name]["address"]), name)
+                for name in CONTRACT_NAMES
+            }
         except Exception as exc:
             raise ApiConfigError(f"Invalid contract address in deployment manifest: {exc}") from exc
 
@@ -243,7 +240,7 @@ class ApiConfig:
         if raw_dep_id and raw_dep_id.strip():
             deployment_id = validate_safe_deployment_id(raw_dep_id)
         else:
-            deployment_id = derive_deployment_id_from_manifest(manifest_path)
+            deployment_id = derive_deployment_id(manifest_data, manifest_bytes)
 
         try:
             database_url = resolve_database_url(source.get("DATABASE_URL"))
@@ -332,9 +329,9 @@ class ApiConfig:
             expected_chain_id=expected_chain_id,
             deployment_id=deployment_id,
             deployment_manifest_path=manifest_path,
-            expected_image_registry=exp_img_reg,
-            expected_access_payment=exp_access,
-            expected_audit_registry=exp_audit,
+            expected_image_registry=addresses["ImageRegistry"],
+            expected_access_payment=addresses["AccessPayment"],
+            expected_audit_registry=addresses["CacheAuditRegistry"],
             database_url=database_url,
             ethereum_rpc_url=ethereum_rpc_url,
             ipfs_api_url=ipfs_api_url,
