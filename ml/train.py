@@ -55,7 +55,7 @@ from ml.metrics import (
     postprocess_predictions,
     relative_improvement_pct,
 )
-from ml.persistence import load_verified_model
+from ml.persistence import load_verified_model, write_artifact_json
 
 # Approved 26-configuration starter grid (docs/lab3/specification.md section 3.4).
 POISSON_GRID: tuple[dict[str, Any], ...] = tuple(
@@ -530,15 +530,6 @@ def _write_tuning_csv(path: Path, entries: list[dict[str, Any]]) -> None:
             )
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-
-
 def run_training_pipeline(
     *,
     prepared_dir: Path = DEFAULT_PREPARED_DIR,
@@ -750,7 +741,7 @@ def run_training_pipeline(
         ),
         "nfr02_status": "pending_test_evaluation",
     }
-    _write_json(artifacts_dir / MODEL_SELECTION_FILENAME, model_selection)
+    write_artifact_json(artifacts_dir / MODEL_SELECTION_FILENAME, model_selection)
 
     model_manifest = {
         "schema_version": MODEL_MANIFEST_SCHEMA_VERSION,
@@ -768,7 +759,7 @@ def run_training_pipeline(
         "nfr02_status": "pending_test_evaluation",
         "models": manifest_models,
     }
-    _write_json(artifacts_dir / MODEL_MANIFEST_FILENAME, model_manifest)
+    write_artifact_json(artifacts_dir / MODEL_MANIFEST_FILENAME, model_manifest)
 
     return {
         "model_selection": model_selection,

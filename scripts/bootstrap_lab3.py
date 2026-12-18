@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,6 @@ import sys
 import httpx
 from eth_account import Account
 from hexbytes import HexBytes
-from PIL import Image
 from starlette.responses import JSONResponse
 
 from backend.api.app import create_app
@@ -23,6 +21,7 @@ from backend.ipfs_client import ipfs_version
 from oracle.preparation import load_verified_oracle_forecaster
 from scripts.lab3_artifacts import verify_files
 from scripts.run_lab3_10d_fixture import map_image
+from scripts.seed_demo import make_demo_png
 
 
 SESSION_PATH = Path("/deployment/chain-instance")
@@ -104,9 +103,7 @@ def seed(config: ApiConfig):
             raise RuntimeError("Seed and API are configured for different deployments.")
         owner = manifest["accounts"]["owner"]
         registry = chain.image_registry.address
-        image = io.BytesIO()
-        Image.new("RGB", (64, 48), (36, 132, 224)).save(image, format="PNG")
-        content = image.getvalue()
+        content = make_demo_png((36, 132, 224))
         digest = hashlib.sha256(content).digest()
 
         with get_connection(config.database_url) as conn:

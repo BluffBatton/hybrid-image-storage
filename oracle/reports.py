@@ -20,7 +20,6 @@ from typing import Any
 from backend.crypto_storage import sha256_bytes, verify_sha256
 from backend.db.queries import (
     UINT64_MAX,
-    UINT256_MAX,
     normalize_eth_address,
     normalize_sha256_hex,
     normalize_uint256,

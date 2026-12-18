@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import os
 import secrets
@@ -26,7 +25,6 @@ from typing import Any
 import httpx
 from eth_account import Account
 from eth_account.messages import encode_defunct
-from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -42,6 +40,7 @@ from backend.blockchain_client import (
 )
 from scripts.run_lab3_07_live_suite import _is_hardhat_up, _is_http_up, _npm_cmd, _wait_until
 from scripts.run_lab3_09a_live_check import _configure_local_api_check, _local_hardhat_keys
+from scripts.seed_demo import make_demo_png
 
 
 
@@ -61,13 +60,6 @@ def _kill_tree(proc: subprocess.Popen[Any] | None) -> None:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
-
-
-def _make_demo_png() -> bytes:
-    img = Image.new("RGB", (64, 48), color=(36, 132, 224))
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
 
 
 def _wallet_sign_in(client: httpx.Client, base_url: str, private_key: str) -> tuple[str, str, dict[str, Any]]:
@@ -204,7 +196,7 @@ def main() -> int:
             },
         )
 
-        raw_png = _make_demo_png()
+        raw_png = make_demo_png((36, 132, 224))
         raw_sha256 = "0x" + hashlib.sha256(raw_png).hexdigest()
         price_wei = 50_000_000_000_000_000  # 0.05 ETH
 

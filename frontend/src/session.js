@@ -1,10 +1,6 @@
-import { chainId } from './config.js';
+import { chainId, sameAddress } from './config.js';
 import { ApiError } from './api.js';
 import { isWalletRejection } from './wallet.js';
-
-function sameAddress(a, b) {
-  return typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
-}
 
 function matchesScope(record, wallet, deployment) {
   return sameAddress(record?.address, wallet.address) && chainId(record?.chain_id) === deployment.chainId &&

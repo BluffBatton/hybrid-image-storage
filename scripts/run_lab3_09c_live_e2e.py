@@ -11,14 +11,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import os
 import secrets
 import shutil
 import subprocess
 import sys
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -26,7 +24,6 @@ from typing import Any
 import httpx
 from eth_account import Account
 from eth_account.messages import encode_defunct
-from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -40,32 +37,9 @@ from backend.blockchain_client import (
 from backend.db import get_connection
 from scripts.run_lab3_07_live_suite import _is_hardhat_up, _is_http_up, _npm_cmd, _wait_until
 from scripts.run_lab3_09a_live_check import _configure_local_api_check, _local_hardhat_keys
+from scripts.run_lab3_09b_live_e2e import _kill_tree
+from scripts.seed_demo import make_demo_png
 
-
-
-def _kill_tree(proc: subprocess.Popen[Any] | None) -> None:
-    if proc is None:
-        return
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    else:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-
-
-def _make_demo_png() -> bytes:
-    img = Image.new("RGB", (64, 48), color=(99, 102, 241))
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
 
 
 def _wallet_sign_in(client: httpx.Client, base_url: str, private_key: str) -> tuple[str, str, dict[str, Any]]:
@@ -196,7 +170,7 @@ def main() -> int:
             signer_keys={owner_addr_cs.lower(): owner_key},
         )
         reg_addr_lower = ext_ctx.image_registry.address.lower()
-        raw_png = _make_demo_png()
+        raw_png = make_demo_png((99, 102, 241))
         raw_sha256 = "0x" + hashlib.sha256(raw_png).hexdigest()
 
         with httpx.Client(timeout=30.0) as client:

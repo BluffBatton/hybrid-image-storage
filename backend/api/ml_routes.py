@@ -37,7 +37,7 @@ from backend.db import (
 )
 from backend.db.queries import _normalize_rows, ensure_utc_date, normalize_uint256
 from ml.calibration import assign_stratum_ids
-from ml.inference import DemandForecaster, FeatureValidationError, SHAP_ADDITIVITY_TOL, validate_feature_record
+from ml.inference import DemandForecaster, FeatureValidationError, SHAP_ADDITIVITY_TOL, features_equal, validate_feature_record
 from oracle.preparation import (
     EXPECTED_PRODUCTION_MODEL_SHA256,
     OraclePreparationError,
@@ -227,19 +227,6 @@ def _require_verified_forecaster(state: Any) -> DemandForecaster:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     return forecaster
-
-
-def _features_equal(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    try:
-        return (
-            int(a["lag1"]) == int(b["lag1"])
-            and int(a["lag2"]) == int(b["lag2"])
-            and int(a["lag7"]) == int(b["lag7"])
-            and int(a["weekday"]) == int(b["weekday"])
-            and abs(float(a["mean7"]) - float(b["mean7"])) <= 1e-12
-        )
-    except (KeyError, TypeError, ValueError):
-        return False
 
 
 def build_ml_router(
@@ -600,7 +587,7 @@ def build_ml_router(
                 existing_rows = _normalize_rows(cur.fetchall())
 
             for existing in existing_rows:
-                if _features_equal(existing["features_json"], features):
+                if features_equal(existing["features_json"], features):
                     return _forecast_row_to_response(existing, forecaster=forecaster)
 
             period_start, period_end, _start_ts, _end_ts = date_to_utc_period_bounds(target_date)

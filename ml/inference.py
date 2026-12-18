@@ -99,6 +99,20 @@ def _validate_non_negative_float(value: Any, name: str) -> float:
     return fval
 
 
+def features_equal(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Compare integer lags and weekday after conversion and allow a 1e-12 error in mean7."""
+    try:
+        return (
+            int(a["lag1"]) == int(b["lag1"])
+            and int(a["lag2"]) == int(b["lag2"])
+            and int(a["lag7"]) == int(b["lag7"])
+            and int(a["weekday"]) == int(b["weekday"])
+            and abs(float(a["mean7"]) - float(b["mean7"])) <= 1e-12
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def validate_feature_record(record: Mapping[str, Any]) -> dict[str, int | float]:
     """Validate a single 5-feature mapping strictly against ``FEATURE_COLUMNS``."""
     if not isinstance(record, Mapping):

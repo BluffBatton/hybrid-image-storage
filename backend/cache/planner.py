@@ -28,14 +28,12 @@ import logging
 import math
 import struct
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
-
-import psycopg
 
 from backend.cache.ram_cache import CacheKey, RAMCache, SizeMismatchError
 from backend.crypto_storage import (
@@ -67,7 +65,7 @@ from backend.db.queries import (
 from backend.image_flow import IntegrityMismatchError
 from backend.ipfs_client import IpfsError
 from ml.config import DEFAULT_ARTIFACTS_DIR, DEFAULT_TRUSTED_MANIFEST_PATH, REPO_ROOT
-from ml.inference import DemandForecaster
+from ml.inference import DemandForecaster, features_equal
 from oracle.preparation import (
     DEFAULT_DATASET_FEATURES_CSV,
     EXPECTED_PRODUCTION_MODEL_SHA256,
@@ -483,19 +481,6 @@ def _verify_forecaster_sha256(
     return candidate
 
 
-def _features_equal(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    try:
-        return (
-            int(a["lag1"]) == int(b["lag1"])
-            and int(a["lag2"]) == int(b["lag2"])
-            and int(a["lag7"]) == int(b["lag7"])
-            and int(a["weekday"]) == int(b["weekday"])
-            and abs(float(a["mean7"]) - float(b["mean7"])) <= 1e-12
-        )
-    except (KeyError, TypeError, ValueError):
-        return False
-
-
 def run_cache_plan_and_prefetch(
     *,
     database_url: str,
@@ -760,7 +745,7 @@ def run_cache_plan_and_prefetch(
                         str(row["model_sha256"]) == active_forecaster.model_sha256
                         and str(row["feature_source"]) == prep["feature_source"]
                         and row["dataset_image_id"] == prep["resolved_ds_id"]
-                        and _features_equal(row["features_json"], prep["features"])
+                        and features_equal(row["features_json"], prep["features"])
                     ):
                         if row["should_cache"] == dec.should_cache and matching_same_decision is None:
                             matching_same_decision = row

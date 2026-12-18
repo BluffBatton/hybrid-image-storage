@@ -9,6 +9,10 @@ export function chainId(value) {
   return id > 0n ? id.toString() : null;
 }
 
+export function sameAddress(a, b) {
+  return typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+}
+
 export function networkName(id) {
   if (id === '31337') return 'Hardhat Local';
   if (id === '11155111') return 'Sepolia';

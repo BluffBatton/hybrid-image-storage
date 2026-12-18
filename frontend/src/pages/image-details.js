@@ -1,6 +1,6 @@
 import { formatEther } from 'ethers';
 import { networkName } from '../config.js';
-import { actionMessage, ImageActionError, recipientAddress, salePrice } from '../image-contracts.js';
+import { actionMessage, recipientAddress, salePrice } from '../image-contracts.js';
 import { eth, fileSize, imagePath, readImage, sameAddress } from '../images.js';
 import { downloadVerified, sha256, STORAGE_SOURCES, verifyHashes } from '../integrity.js';
 import { transactionTracker } from '../transaction-ui.js';

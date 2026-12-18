@@ -6,8 +6,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATA_DIR = REPO_ROOT / "data"
 DEFAULT_ARTIFACTS_DIR = REPO_ROOT / "ml" / "artifacts"
 DEFAULT_PREPARED_DIR = DEFAULT_ARTIFACTS_DIR / "prepared"
-DEFAULT_MODELS_DIR = DEFAULT_ARTIFACTS_DIR / "models"
-DEFAULT_FIGURES_DIR = DEFAULT_ARTIFACTS_DIR / "figures"
 DEFAULT_TRUSTED_MANIFEST_PATH = REPO_ROOT / "ml" / "trusted_artifacts.json"
 
 SEED = 42

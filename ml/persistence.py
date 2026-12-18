@@ -51,6 +51,15 @@ def _is_valid_sha256_hex(value: Any) -> bool:
     return True
 
 
+def write_artifact_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
 def sha256_bytes(data: bytes) -> str:
     """Compute lowercase hexadecimal SHA-256 digest of an in-memory byte buffer."""
     return hashlib.sha256(data).hexdigest()

@@ -53,13 +53,9 @@ from oracle.mock_oracle import (
     publish_mock_audit,
     verify_published_report,
 )
-from scripts.seed_demo import get_seed_manifest_path
+from scripts.seed_demo import format_eth, get_seed_manifest_path
 
 IMAGE_STATUS_ACTIVE = 1  # ImageRegistry.ImageStatus { Unregistered=0, Active=1, Suspended=2 }
-
-
-def _format_eth(wei: int) -> str:
-    return f"{Decimal(wei) / Decimal(10**18):.6f}".rstrip("0").rstrip(".")
 
 
 def _print_tx(ctx: DeploymentContext, label: str, tx_hash: str) -> int:
@@ -223,7 +219,7 @@ def run_full_demo(
     price_wei, sale_enabled = get_sale_terms(ctx, target_image_id)
     if not sale_enabled or price_wei <= 0:
         raise RuntimeError(f"Sale is not enabled for imageId={target_image_id}")
-    print(f"\n[Step 4] On-chain sale terms: enabled={sale_enabled}, price={price_wei} wei ({_format_eth(price_wei)} ETH)")
+    print(f"\n[Step 4] On-chain sale terms: enabled={sale_enabled}, price={price_wei} wei ({format_eth(price_wei)} ETH)")
 
     # Step 5: Buyer purchases access via buyAccess
     latest_ts = int(ctx.w3.eth.get_block("latest")["timestamp"])
@@ -324,7 +320,7 @@ def run_full_demo(
     bal_after = get_payment_balance(ctx, owner)
     if bal_after != bal_before - price_wei:
         raise RuntimeError("Owner withdrawable balance mismatch after withdraw")
-    print(f"\n[Step 15] Owner withdrew {price_wei} wei ({_format_eth(price_wei)} ETH); remaining balance={bal_after} wei")
+    print(f"\n[Step 15] Owner withdrew {price_wei} wei ({format_eth(price_wei)} ETH); remaining balance={bal_after} wei")
     _print_tx(ctx, "withdraw()", withdraw_tx)
 
     # Step 16: Owner revokes buyer access

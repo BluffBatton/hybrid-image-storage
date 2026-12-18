@@ -1,5 +1,5 @@
 import { formatEther } from 'ethers';
-import { chainId } from './config.js';
+import { chainId, sameAddress } from './config.js';
 
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const API_PAGE_SIZE = 25;
@@ -8,9 +8,7 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 export class UploadInputError extends Error {}
 
-export function sameAddress(a, b) {
-  return typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
-}
+export { sameAddress };
 
 export function matchesDeployment(response, deployment) {
   return chainId(response.chain_id) === deployment.chainId && response.deployment_id === deployment.id;

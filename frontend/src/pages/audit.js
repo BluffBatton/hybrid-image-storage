@@ -30,7 +30,7 @@ function modelFilter(value) {
   return candidate;
 }
 
-function reportControls(record, container, { api, ledger, context }, signal) {
+function reportControls(record, container, { api, ledger }, signal) {
   const controls = panel('Verify audit report', 'Web Crypto compares the original report bytes or a chosen local copy with the current on-chain report hash.');
   const ipfs = actionButton('Verify IPFS Report SHA-256', 'primary');
   const picker = element('input'); picker.type = 'file';

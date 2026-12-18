@@ -11,7 +11,6 @@ runtime/api/lab3_09d_live_e2e_evidence.json. Local Hardhat test accounts ONLY - 
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import os
 import secrets
@@ -28,7 +27,6 @@ from typing import Any, Callable, TextIO
 import httpx
 from eth_account import Account
 from eth_account.messages import encode_defunct
-from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -47,6 +45,7 @@ from backend.blockchain_client import (  # noqa: E402
 from backend.db import get_connection  # noqa: E402
 from backend.db.connection import assert_connected_to_test_database, assert_test_database_url  # noqa: E402
 from scripts.run_lab3_07_live_suite import _is_hardhat_up, _is_http_up, _npm_cmd, _wait_until  # noqa: E402
+from scripts.seed_demo import make_demo_png
 
 PRICE_WEI = 10_000_000_000_000_000  # 0.01 ETH
 
@@ -86,13 +85,6 @@ def _collect_hardhat_keys(output: TextIO, keys: list[str]) -> None:
             label, _, value = line.strip().partition(":")
             if label == "Private Key" and len(keys) < 6:
                 keys.append(value.strip())
-
-
-def _make_demo_png() -> bytes:
-    img = Image.new("RGB", (64, 48), color=(99, 102, 241))
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
 
 
 def _wallet_sign_in(client: httpx.Client, base_url: str, private_key: str) -> tuple[str, dict[str, str], dict[str, Any]]:
@@ -271,7 +263,7 @@ def main() -> int:
         assert ext_ctx.chain_id == LOCAL_CHAIN_ID
         start_api()
         reg_addr_lower = ext_ctx.image_registry.address.lower()
-        raw_png = _make_demo_png()
+        raw_png = make_demo_png((99, 102, 241))
 
         with httpx.Client(timeout=60.0, event_hooks={"response": [check_response_secrets]}) as client:
             assert client.get(f"{base_url}/docs").status_code == 200

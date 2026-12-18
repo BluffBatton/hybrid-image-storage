@@ -80,7 +80,7 @@ from ml.plot_results import (
     plot_07_error_analysis_by_popularity,
     plot_08_error_analysis_by_weekday_date,
 )
-from ml.persistence import load_verified_model
+from ml.persistence import load_verified_model, write_artifact_json
 from ml.train import (
     build_lightgbm,
     build_poisson_pipeline,
@@ -91,15 +91,6 @@ from ml.train import (
 
 TRAINED_MODEL_IDS: tuple[str, ...] = ("poisson", "random_forest", "lightgbm")
 LEARNING_CURVE_PREFIX_DAYS: tuple[int, ...] = (7, 14, 21, 28, 35, 42, 49)
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
 
 
 def _load_verified_split(
@@ -806,10 +797,10 @@ def run_evaluation_pipeline(
         "min_stratum_size": MIN_STRATUM_SIZE,
         "models": calibration_by_model,
     }
-    _write_json(artifacts_dir / CALIBRATION_FILENAME, calibration_payload)
+    write_artifact_json(artifacts_dir / CALIBRATION_FILENAME, calibration_payload)
 
     # 4. Define popularity segments and Top-10 strictly from TRAIN before opening TEST.
-    img_to_segment, top_10_ids, popularity_meta = assign_train_popularity_segments(train_df)
+    img_to_segment, _, popularity_meta = assign_train_popularity_segments(train_df)
 
     # 5. PHASE B: One-shot final evaluation on TEST using frozen models & frozen calibration.
     test_df, test_sha = _load_verified_split(prepared_dir, data_manifest, "test")
@@ -1089,7 +1080,7 @@ def run_evaluation_pipeline(
         "inference_benchmark_methodology": benchmark_summary["methodology"],
         "figures": figure_paths,
     }
-    _write_json(artifacts_dir / EVALUATION_SUMMARY_FILENAME, evaluation_summary)
+    write_artifact_json(artifacts_dir / EVALUATION_SUMMARY_FILENAME, evaluation_summary)
     return evaluation_summary
 
 

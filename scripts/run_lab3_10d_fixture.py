@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import os
 import re
@@ -13,7 +12,6 @@ from pathlib import Path
 import httpx
 import uvicorn
 from eth_account import Account
-from PIL import Image
 from psycopg.conninfo import make_conninfo
 
 from backend.blockchain_client import load_deployment, register_image_on_chain, set_sale
@@ -21,6 +19,7 @@ from backend.db import assert_test_database_url, get_connection
 from scripts.run_lab3_07_live_suite import _load_env_if_present
 from scripts.run_lab3_09a_live_check import _local_hardhat_keys
 from scripts.run_lab3_09b_live_e2e import _wallet_sign_in
+from scripts.seed_demo import make_demo_png
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,9 +65,7 @@ def seed(port: int, deployment: str, manifest: Path, database: str) -> None:
         _, token, _ = _wallet_sign_in(client, api_url, owner_key)
         headers = {"Authorization": f"Bearer {token}"}
         for title, color in [("Demo Ocean", (36, 132, 224)), ("Demo Sunset", (242, 102, 70))]:
-            stream = io.BytesIO()
-            Image.new("RGB", (64, 48), color=color).save(stream, format="PNG")
-            content = stream.getvalue()
+            content = make_demo_png(color)
             response = client.post("/api/images/prepare", headers=headers, data={"title": title},
                                    files={"file": (title.lower().replace(" ", "-") + ".png", content, "image/png")})
             response.raise_for_status()

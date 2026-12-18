@@ -8,6 +8,7 @@ enables demo sale terms in AccessPayment, and writes a public-only seed manifest
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
@@ -81,7 +82,16 @@ def demo_price_wei(network_name: str, index: int) -> int:
     return prices[index % len(prices)]
 
 
-def _format_eth(wei: int) -> str:
+def make_demo_png(color: tuple[int, int, int]) -> bytes:
+    """Build a 64x48 fixture for the Lab 3 API and browser scenarios."""
+    from PIL import Image  # Pillow is optional for the Lab 2 CLI.
+
+    stream = io.BytesIO()
+    Image.new("RGB", (64, 48), color=color).save(stream, format="PNG")
+    return stream.getvalue()
+
+
+def format_eth(wei: int) -> str:
     return f"{Decimal(wei) / Decimal(10**18):.6f}".rstrip("0").rstrip(".")
 
 
@@ -180,7 +190,7 @@ def seed_demo_data(
         print(f"\n[Image #{item['imageId']}]")
         print(f"  CID              : {item['cid']}")
         print(f"  SHA-256 original : {item['originalHash']}")
-        print(f"  Sale price       : {item['priceWei']} wei ({_format_eth(item['priceWei'])} ETH)")
+        print(f"  Sale price       : {item['priceWei']} wei ({format_eth(item['priceWei'])} ETH)")
         print(f"  registerImage tx : {item['registerTxHash']} (gas={item['registerGasUsed']})")
         if url := explorer_tx_url(ctx, item["registerTxHash"]):
             print(f"    Explorer       : {url}")
