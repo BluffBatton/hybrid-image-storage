@@ -1,0 +1,116 @@
+x-lab4-cpu: &lab4-cpu
+  cpuset: ${LAB4_CPUSET:-0,1,2,3}
+
+x-lab4-node: &lab4-node
+  LAB4_ENTROPY: ${LAB4_ENTROPY:?Create dedicated Lab 4 environment}
+
+x-lab4-runtime: &lab4-runtime
+  TZ: UTC
+  OPENBLAS_NUM_THREADS: "2"
+  OMP_NUM_THREADS: "2"
+  MKL_NUM_THREADS: "2"
+  MPLCONFIGDIR: /tmp/matplotlib
+  LAB4_BASE_SHA: a6115e059606c0396121a198369a7894895e3025
+  LAB4_CPUSET: ${LAB4_CPUSET:-0,1,2,3}
+  LAB4_CACHE_BYTES: ${LAB4_CACHE_BYTES:-67108864}
+
+services:
+  postgres:
+    <<: *lab4-cpu
+    mem_limit: 512m
+    memswap_limit: 512m
+  ipfs:
+    <<: *lab4-cpu
+    mem_limit: 512m
+    memswap_limit: 512m
+  hardhat:
+    <<: *lab4-cpu
+    mem_limit: 1024m
+    memswap_limit: 1024m
+    environment: *lab4-node
+    command: [node, lab4-chain.mjs, node]
+    volumes:
+      - ./experiments/stand/lab4-chain.mjs:/app/contracts/lab4-chain.mjs:ro
+      - ./experiments/stand/lab4.config.ts:/app/contracts/lab4.config.ts:ro
+  deploy:
+    <<: *lab4-cpu
+    mem_limit: 384m
+    memswap_limit: 384m
+    environment: *lab4-node
+    command: [node, lab4-chain.mjs, deploy]
+    volumes:
+      - ./experiments/stand/lab4-chain.mjs:/app/contracts/lab4-chain.mjs:ro
+  api:
+    <<: *lab4-cpu
+    mem_limit: 1024m
+    memswap_limit: 1024m
+    environment:
+      CACHE_CAPACITY_BYTES: ${LAB4_CACHE_BYTES:-67108864}
+  seed:
+    <<: *lab4-cpu
+    mem_limit: 384m
+    memswap_limit: 384m
+  frontend:
+    <<: *lab4-cpu
+    mem_limit: 256m
+    memswap_limit: 256m
+  runner:
+    <<: *lab4-cpu
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    image: ${COMPOSE_PROJECT_NAME:-hybrid-lab4-experiments}-api
+    pull_policy: never
+    command: [sleep, infinity]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      <<: *lab4-runtime
+      LAB4_CENTRAL_AUTH: ${LAB4_CENTRAL_AUTH:?Create dedicated Lab 4 environment}
+      DATABASE_URL: postgresql://image_app:${LAB3_POSTGRES_PASSWORD:?Create dedicated Lab 4 environment}@postgres:5432/image_storage
+    volumes:
+      - deployment:/deployment:ro
+      - ./experiments:/app/experiments:ro
+      - ./runtime/lab4:/results
+      - type: bind
+        source: ./ml/artifacts
+        target: /app/ml/artifacts
+        read_only: true
+        bind:
+          create_host_path: false
+  centralized:
+    <<: *lab4-cpu
+    profiles: [centralized]
+    mem_limit: 512m
+    memswap_limit: 512m
+    image: ${COMPOSE_PROJECT_NAME:-hybrid-lab4-experiments}-api
+    pull_policy: never
+    command: [python, -m, uvicorn, experiments.centralized.app:app, --host, 0.0.0.0, --port, "8000"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ipfs:
+        condition: service_healthy
+    environment:
+      <<: *lab4-runtime
+      LAB4_CENTRAL_DB: postgresql://image_app:${LAB3_POSTGRES_PASSWORD:?Create dedicated Lab 4 environment}@postgres:5432/image_storage
+      LAB4_CENTRAL_AUTH: ${LAB4_CENTRAL_AUTH:?Create dedicated Lab 4 environment}
+    volumes:
+      - central-storage:/storage
+      - ./experiments:/app/experiments:ro
+      - type: bind
+        source: ./ml/artifacts
+        target: /app/ml/artifacts
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:${LAB4_CENTRAL_PORT:-8225}:8000"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  central-storage:
