@@ -3,8 +3,8 @@ import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { Wallet, getBytes, verifyMessage } from 'ethers';
-import { ApiError, createApiClient } from '../src/api.js';
-import { chainId } from '../src/config.js';
+import { ApiError, createApiClient, replaceRequest } from '../src/api.js';
+import { chainId, matchesWallet, validRecordId } from '../src/config.js';
 import { createHealthMonitor } from '../src/health.js';
 import { matchRoute, routes } from '../src/router.js';
 import { createSession } from '../src/session.js';
@@ -45,6 +45,49 @@ class TestProvider extends EventEmitter {
     this.emit('accountsChanged', [this.signer.address]);
   }
 }
+
+test('record IDs preserve exact uint256 bounds across image and audit routes', () => {
+  const limit = 1n << 256n;
+  for (const id of ['0', '01', '-1', '1.2', String(limit), '9'.repeat(79)]) {
+    assert.equal(validRecordId(id), false);
+    assert.equal(matchRoute('#/images/' + id).missing, true);
+    assert.equal(matchRoute('#/audit?audit=' + id).missing, true);
+  }
+  const max = String(limit - 1n);
+  assert.equal(matchRoute('#/audit?audit=' + max).auditId, max);
+  assert.equal(matchRoute('#/images/' + max + '?tab=access').imageId, max);
+});
+
+test('replacing a request leaves other panels live until navigation aborts them', () => {
+  const page = new AbortController();
+  const first = replaceRequest(null, page.signal);
+  const other = replaceRequest(null, page.signal);
+  const next = replaceRequest(first, page.signal);
+  assert.equal(first.signal.aborted, true);
+  assert.equal(next.signal.aborted, false);
+  assert.equal(other.signal.aborted, false);
+  page.abort();
+  assert.equal(next.signal.aborted, true);
+  assert.equal(other.signal.aborted, true);
+  assert.equal(replaceRequest(next, page.signal).signal.aborted, true);
+});
+
+test('wallet identity requires both address and chain, and stop detaches provider events', async (t) => {
+  const { session, transport } = useWallet(t);
+  await session.start();
+  await session.connect();
+  const { account } = session.snapshot();
+  assert.ok(matchesWallet(account, account.address.toLowerCase(), '31337'));
+  assert.equal(matchesWallet(account, account.address, '1'), false);
+  assert.equal(matchesWallet(null, account.address, '31337'), false);
+  await session.signIn();
+  const { signal } = session.credentials();
+  transport.emit('disconnect');
+  assert.equal(signal.aborted, true);
+  assert.equal(session.snapshot().account, null);
+  session.stop();
+  for (const event of ['accountsChanged', 'chainChanged', 'disconnect']) assert.equal(transport.listenerCount(event), 0);
+});
 
 function deferred() {
   let resolve;

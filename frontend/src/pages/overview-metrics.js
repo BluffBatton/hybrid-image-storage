@@ -1,17 +1,15 @@
+import { replaceRequest } from '../api.js';
+import { STORAGE_SOURCES } from '../integrity.js';
 import { fileSize, loadCatalog } from '../images.js';
 import { amount, ensureScope, modelNames } from '../ml.js';
 import { barChart, dataGrid, panel } from '../ml-ui.js';
 import { copyButton, element, imageNotice } from '../ui.js';
 
 export function storagePresence(images) {
-  return [
-    { name: 'IPFS', confirmed: images.filter((image) => image.in_ipfs === true).length,
-      unknown: images.filter((image) => image.in_ipfs == null).length },
-    { name: 'Cold Storage', confirmed: images.filter((image) => image.in_cold_storage === true).length,
-      unknown: images.filter((image) => image.in_cold_storage == null).length },
-    { name: 'RAM Cache', confirmed: images.filter((image) => image.in_ram_cache === true).length,
-      unknown: images.filter((image) => image.in_ram_cache == null).length },
-  ];
+  return [['IPFS', 'in_ipfs'], ['Cold Storage', 'in_cold_storage'], ['RAM Cache', 'in_ram_cache']].map(([name, key]) => ({
+    name, confirmed: images.filter((image) => image[key] === true).length,
+    unknown: images.filter((image) => image[key] == null).length,
+  }));
 }
 
 const bytes = (value) => Number.isFinite(value) ? fileSize(value) : 'Unavailable';
@@ -27,9 +25,8 @@ export function overviewMetrics(parent, { api, analysis, context }) {
     const nextStamp = health.report?.checked_at ?? health.phase;
     if (stamp === nextStamp) return;
     stamp = nextStamp;
-    current?.abort();
-    current = new AbortController();
-    const signal = AbortSignal.any([current.signal, context.signal]);
+    current = replaceRequest(current, context.signal);
+    const signal = current.signal;
     if (!context.deployment || !health.report) {
       root.replaceChildren(imageNotice('Runtime metrics require an active deployment.'));
       return;
@@ -49,9 +46,10 @@ export function overviewMetrics(parent, { api, analysis, context }) {
     const analytics = cache.value;
     const memory = analytics?.ram_cache;
     const model = report.components?.ml_model;
-    const modelName = model?.status === 'healthy' && model.sha256_verified ?
+    const verified = model?.status === 'healthy' && model.sha256_verified;
+    const modelName = verified ?
       `${modelNames[model.model_id] ?? model.algorithm} · ${model.config_id}` : 'Unavailable';
-    const hash = model?.status === 'healthy' && model.sha256_verified ? element('code', '', model.model_sha256) : 'Unavailable';
+    const hash = verified ? element('code', '', model.model_sha256) : 'Unavailable';
     const ratio = memory?.capacity_bytes > 0 ? amount(memory.used_bytes / memory.capacity_bytes * 100, 6) + '%' : '';
     const kpis = panel('Runtime overview');
     kpis.append(dataGrid([
@@ -71,9 +69,8 @@ export function overviewMetrics(parent, { api, analysis, context }) {
     } else layers.append(imageNotice('Storage presence is temporarily unavailable.'));
     const downloads = panel('Download Source Breakdown', 'Successful user deliveries by actual source.');
     if (analytics) {
-      const sourceLabels = { ram_cache: 'RAM Cache', ipfs: 'IPFS', cold_storage: 'Cold Storage' };
       const items = Object.entries(analytics.delivery_sources).map(([key, value]) =>
-        ({ name: sourceLabels[key] ?? key, value: value.requests }));
+        ({ name: STORAGE_SOURCES[key] ?? key, value: value.requests }));
       downloads.append(barChart(items, 'Successful downloads by source'), dataGrid([
         ['Denied', amount(analytics.denied_user_requests)], ['Errors', amount(analytics.error_user_requests)],
         ['Prefetch requests', amount(analytics.prefetch_requests)],

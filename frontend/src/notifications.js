@@ -1,5 +1,7 @@
+import { replaceRequest } from './api.js';
+import { validRecordId } from './config.js';
 import { ensureScope, mlError } from './ml.js';
-import { transactionHash } from './pages/audit.js';
+import { transactionHash } from './transaction-ui.js';
 import { actionButton, element, icon, imageNotice, modal } from './ui.js';
 
 const PAGE_SIZE = 8;
@@ -14,8 +16,8 @@ const eventTitles = {
 };
 
 export function notificationDetails(event) {
-  const id = /^[1-9]\d{0,77}$/.test(event.image_id ?? '') && BigInt(event.image_id) < 2n ** 256n ? event.image_id : null;
-  const audit = /^[1-9]\d{0,77}$/.test(event.audit_id ?? '') && BigInt(event.audit_id) < 2n ** 256n ? event.audit_id : null;
+  const id = validRecordId(event.image_id ?? '') ? event.image_id : null;
+  const audit = validRecordId(event.audit_id ?? '') ? event.audit_id : null;
   const label = id ? `Image #${id}` : 'Image';
   const args = event.payload?.args ?? {};
   const descriptions = {
@@ -122,9 +124,8 @@ export function mountNotifications(host, { api, ledger, context, unavailable }) 
     bell.setAttribute('aria-label', checkUnavailable() ? 'Notifications unavailable' :
       (data ? `Notifications, ${data.unread_count} unread` : 'Notifications'));
     if (!drawer) return;
-    frame?.abort();
-    frame = new AbortController();
-    const screen = AbortSignal.any([signal, frame.signal]);
+    frame = replaceRequest(frame, signal);
+    const screen = frame.signal;
     const body = drawer.body;
     const focusName = document.activeElement?.dataset.notificationControl;
     body.replaceChildren();

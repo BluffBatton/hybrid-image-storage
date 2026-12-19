@@ -18,7 +18,7 @@ import { mountOverview } from './pages/overview.js';
 import { mountPlaceholder } from './pages/placeholder.js';
 import { mountPredictions } from './pages/predictions.js';
 import { routes, startRouter } from './router.js';
-import { createSession } from './session.js';
+import { createSession, deploymentKey } from './session.js';
 import { element, icon } from './ui.js';
 import { createWallet } from './wallet.js';
 
@@ -158,13 +158,13 @@ function disposeImagePage() {
 function renderImagePage(state) {
   if (!imageRoute) return;
   const credentials = session.credentials();
-  const isAudit = imageRoute.path.startsWith('/audit') || imageRoute.tab === 'audit';
+  const auditPage = imageRoute.path === '/audit' || Boolean(imageRoute.auditId);
+  const isAudit = auditPage || imageRoute.tab === 'audit';
   const auditOffline = isAudit && !state.deployment && !health.report && health.phase === 'unavailable';
   const active = auditOffline ? verifiedDeployment : state.deployment;
   const address = credentials && !state.wrongNetwork ? state.profile?.address : null;
   const operator = Boolean(address && state.profile?.roles.includes('operator'));
-  const key = JSON.stringify([imageRoute.path, active?.id, active?.chainId, state.account?.address, state.account?.chainId,
-    operator, auditOffline, ...(active?.contracts.map((item) => item.address) ?? [])]);
+  const key = JSON.stringify([deploymentKey(active), state.account?.address, state.account?.chainId, operator, auditOffline]);
   if (imageScopeKey === key && imageSessionSignal === credentials?.signal) return;
   disposeImagePage();
   imageScope = new AbortController();
@@ -178,15 +178,17 @@ function renderImagePage(state) {
   const view = { api, chain: active ? imageChain(active, wallet, context) : null,
     analysis: active ? analysisChain(active, wallet) : null, context, session, auditOffline,
     ledger: isAudit && active ? auditReader(active, wallet) : null };
+  if (auditPage) return mountAudit(page, imageRoute, view);
+  if (imageRoute.imageId) return mountImageDetails(page, imageRoute, view);
+  if (imageRoute.path === '/predictions') return mountPredictions(page, view);
+  if (imageRoute.path === '/models') return mountModels(page, view);
+  if (imageRoute.path === '/cache') return mountCache(page, view);
   if (imageRoute.path === '/overview') {
     renderOverview = mountOverview(page, monitor.refresh, view);
     renderOverview(health, active);
-  } else if (imageRoute.path === '/predictions') mountPredictions(page, view);
-  else if (imageRoute.path === '/models') mountModels(page, view);
-  else if (imageRoute.path === '/cache') mountCache(page, view);
-  else if (imageRoute.path.startsWith('/audit')) mountAudit(page, imageRoute, view);
-  else if (imageRoute.imageId) mountImageDetails(page, imageRoute, view);
-  else mountCatalog(page, view, imageRoute.path === '/my-images');
+    return;
+  }
+  mountCatalog(page, view, imageRoute.path === '/my-images');
 }
 
 connect.addEventListener('click', () => void session.connect());
@@ -209,7 +211,7 @@ document.querySelector('.skip-link').addEventListener('click', (event) => {
 
 const stopRouter = startRouter((route, focus) => {
   disposeImagePage();
-  imageRoute = route.imageId || route.auditId || ['/overview', '/library', '/my-images', '/predictions', '/models', '/cache', '/audit'].includes(route.path) ? route : null;
+  imageRoute = route.missing ? null : route;
   document.title = `${route.label} · Hybrid Storage`;
   byId('active-page').textContent = route.label;
   for (const [path, link] of navLinks) {
@@ -218,12 +220,8 @@ const stopRouter = startRouter((route, focus) => {
     if (current) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  if (imageRoute) {
-    renderImagePage(session.snapshot());
-  } else {
-    renderOverview = null;
-    mountPlaceholder(page, route);
-  }
+  if (imageRoute) renderImagePage(session.snapshot());
+  else mountPlaceholder(page, route);
   if (focus) {
     window.scrollTo(0, 0);
     page.querySelector('h1').focus({ preventScroll: true });

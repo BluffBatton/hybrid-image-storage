@@ -1,7 +1,7 @@
 import { actionMessage } from '../image-contracts.js';
 import { eth, fileSize, filterCatalog, imagePath, loadCatalog, VIEW_PAGE_SIZE } from '../images.js';
 import { transactionTracker } from '../transaction-ui.js';
-import { actionButton, element, field, icon, imageNotice, pageHeading, statusBadge } from '../ui.js';
+import { actionButton, cacheBadge, element, field, icon, imageNotice, imageTable, pageControls, pageHeading, selectOptions, statusBadge } from '../ui.js';
 import { mountUploadButton } from '../upload.js';
 
 const layoutLabels = ['Grid', 'Table'];
@@ -16,8 +16,10 @@ function status(image) {
   return statusBadge(image.status === 'Active' ? 'healthy' : 'degraded', image.status);
 }
 
-function cache(image) {
-  return statusBadge(image.in_ram_cache ? 'healthy' : '', image.in_ram_cache ? 'In RAM Cache' : 'Not Cached');
+function catalogCid(image) {
+  const cid = element('code', 'catalog-cid', image.cid);
+  cid.title = image.cid;
+  return cid;
 }
 
 function access(image) {
@@ -30,67 +32,29 @@ function price(image) {
 }
 
 function rowValues(image) {
-  const cid = element('code', 'catalog-cid', image.cid);
-  cid.title = image.cid;
-  return [linkFor(image), element('code', '', '#' + image.image_id), status(image), cache(image), access(image),
-    element('span', 'mono', price(image)), element('span', '', fileSize(image.size_bytes) + ' · ' + image.mime_type), cid];
+  return [linkFor(image), element('code', '', '#' + image.image_id), status(image), cacheBadge(image), access(image),
+    element('span', 'mono', price(image)), element('span', '', fileSize(image.size_bytes) + ' · ' + image.mime_type), catalogCid(image)];
 }
 
-function gridCard(image) {
+function gridCard(image, actions) {
   const card = element('article', 'image-card');
+  const accessible = image.has_access === true;
   const thumb = linkFor(image, '');
-  thumb.className = image.has_access === true ? 'image-thumb' : 'image-thumb locked';
+  thumb.className = accessible ? 'image-thumb' : 'image-thumb locked';
   thumb.setAttribute('aria-label', 'Open ' + image.title);
-  thumb.append(icon(image.has_access === true ? 'image' : 'lock-keyhole'));
-  thumb.append(element('span', '', image.has_access === true ? 'Open details to view' : 'Protected image'));
+  thumb.append(icon(accessible ? 'image' : 'lock-keyhole'));
+  thumb.append(element('span', '', accessible ? 'Open details to view' : 'Protected image'));
   const body = element('div', 'image-card-body');
   const heading = element('h2');
   heading.append(linkFor(image));
   const badges = element('div', 'image-badges');
-  badges.append(status(image), cache(image), access(image));
+  badges.append(status(image), cacheBadge(image), access(image));
   const meta = element('p', 'image-card-meta');
   meta.append(element('code', '', '#' + image.image_id), element('span', '', fileSize(image.size_bytes)), element('span', '', image.mime_type));
-  const cid = element('code', 'catalog-cid', image.cid);
-  cid.title = image.cid;
-  body.append(heading, meta, badges, cid, element('p', 'catalog-price mono', price(image)));
+  body.append(heading, meta, badges, catalogCid(image), element('p', 'catalog-price mono', price(image)));
+  if (actions) body.append(actions);
   card.append(thumb, body);
   return card;
-}
-
-function table(headers, rows) {
-  const wrapper = element('div', 'image-table-wrap');
-  const table = element('table', 'image-table');
-  const thead = element('thead');
-  const titles = element('tr');
-  for (const header of headers) {
-    const cell = element('th', '', header);
-    cell.scope = 'col';
-    titles.append(cell);
-  }
-  thead.append(titles);
-  const body = element('tbody');
-  for (const columns of rows) {
-    const row = element('tr');
-    for (const value of columns) {
-      const cell = element('td');
-      cell.append(value);
-      row.append(cell);
-    }
-    body.append(row);
-  }
-  table.append(thead, body);
-  wrapper.append(table);
-  return wrapper;
-}
-
-function choice(label, values) {
-  const select = element('select');
-  for (const [value, text] of values) {
-    const option = element('option', '', text);
-    option.value = value;
-    select.append(option);
-  }
-  return { wrapper: field(label, select), select };
 }
 
 function metric(label, description) {
@@ -127,20 +91,20 @@ export function mountCatalog(container, state, ownerOnly = false) {
     return;
   }
 
-  const tracker = transactionTracker(container, chain, context);
+  const tracker = transactionTracker(container, chain, context, load);
   const filters = element('div', 'image-filters');
   const search = element('input');
   search.type = 'search';
   search.placeholder = 'Title, image ID, or CID';
-  const statusChoice = choice('On-chain status', [['', 'All statuses'], ['Active', 'Active'], ['Suspended', 'Suspended']]);
-  const cacheChoice = choice('RAM cache', [['', 'All cache states'], ['cached', 'In RAM Cache'], ['uncached', 'Not Cached']]);
-  const accessChoice = choice('Access', [['', 'All access states'], ['accessible', 'Accessible'], ['locked', 'Locked']]);
-  accessChoice.select.disabled = !address;
+  const statusChoice = selectOptions([['', 'All statuses'], ['Active', 'Active'], ['Suspended', 'Suspended']]);
+  const cacheChoice = selectOptions([['', 'All cache states'], ['cached', 'In RAM Cache'], ['uncached', 'Not Cached']]);
+  const accessChoice = selectOptions([['', 'All access states'], ['accessible', 'Accessible'], ['locked', 'Locked']]);
+  accessChoice.disabled = !address;
   const layout = element('div', 'image-segment');
   layout.setAttribute('aria-label', 'Catalog layout');
   const layoutButtons = layoutLabels.map((label) => actionButton(label));
   layout.append(...layoutButtons);
-  filters.append(field('Search images', search), statusChoice.wrapper, cacheChoice.wrapper, accessChoice.wrapper, layout);
+  filters.append(field('Search images', search), field('On-chain status', statusChoice), field('RAM cache', cacheChoice), field('Access', accessChoice), layout);
 
   const tabs = element('nav', 'image-tabs');
   tabs.setAttribute('aria-label', 'Owner views');
@@ -158,19 +122,13 @@ export function mountCatalog(container, state, ownerOnly = false) {
   const metrics = element('div', 'image-metrics');
   metrics.append(owned.node, downloads.node, balance.node, grants.node);
   const result = element('div', 'catalog-result');
-  const pager = element('div', 'image-pager');
-  const previous = actionButton('Previous');
-  const next = actionButton('Next');
-  const count = element('span', 'muted');
+  const { pager, previous, count, next } = pageControls();
   count.setAttribute('aria-live', 'polite');
-  pager.append(previous, count, next);
   if (ownerOnly) container.append(metrics, tabs);
   container.append(filters, result, pager);
 
   let images = [];
-  let rights = null;
-  let rightsError = false;
-  let busy = false;
+  let rights;
   let listingError = null;
   let currentPage = 1;
   let grid = !ownerOnly;
@@ -179,24 +137,36 @@ export function mountCatalog(container, state, ownerOnly = false) {
   function ownerActions(image) {
     const actions = element('div', 'image-actions catalog-owner-actions');
     const link = linkFor(image, 'Manage image', 'access');
-    const suspended = image.status === 'Suspended';
-    const toggle = actionButton(suspended ? 'Activate Image' : 'Suspend Image');
-    toggle.addEventListener('click', async () => {
-      const method = suspended ? 'activateImage' : 'suspendImage';
-      if (await tracker.run(() => chain.ownerAction(method, image.image_id), [toggle])) await load();
-    });
-    actions.append(link, toggle);
+    actions.append(link, tracker.statusButton(image.image_id, image.status !== 'Suspended'));
     return actions;
+  }
+
+  function renderRights() {
+    if (!rights?.length) {
+      result.replaceChildren(imageNotice(rights === null ? 'Access rights could not be read. Refresh to retry.' :
+        rights ? 'No current access grants or purchases.' : 'Reading access permissions from the blockchain…'));
+      return;
+    }
+    const byId = new Map(images.map((image) => [image.image_id, image]));
+    const rows = rights.map((right) => {
+      const image = byId.get(right.imageId);
+      const revoke = actionButton('Revoke Access');
+      revoke.addEventListener('click', () => void tracker.runAndRefresh(
+        () => chain.ownerAction('revokeAccess', right.imageId, right.address), [revoke]));
+      return [linkFor(image), element('code', '', right.address), right.purchased ? 'Purchased' : 'Granted',
+        statusBadge(right.active ? 'healthy' : 'degraded', right.active ? 'Active' : 'Temporarily inactive'), revoke];
+    });
+    result.replaceChildren(imageTable(['Image', 'Wallet', 'Permission', 'Current access', 'Action'], rows));
   }
 
   function render() {
     if (signal.aborted) return;
     filters.hidden = showingRights;
-    pager.hidden = busy || showingRights || Boolean(listingError);
+    pager.hidden = refresh.disabled || showingRights || Boolean(listingError);
     imagesTab.setAttribute('aria-pressed', String(!showingRights));
     grantsTab.setAttribute('aria-pressed', String(showingRights));
     layoutButtons.forEach((button, index) => button.setAttribute('aria-pressed', String(grid === (index === 0))));
-    if (busy) {
+    if (refresh.disabled) {
       const loading = imageNotice('Loading image metadata…');
       loading.classList.add('catalog-loading');
       result.replaceChildren(loading);
@@ -206,27 +176,10 @@ export function mountCatalog(container, state, ownerOnly = false) {
       result.replaceChildren(imageNotice(listingError, 'failed'));
       return;
     }
-    if (showingRights) {
-      if (!rights?.length) {
-        result.replaceChildren(imageNotice(rightsError ? 'Access rights could not be read. Refresh to retry.' :
-          rights ? 'No current access grants or purchases.' : 'Reading access permissions from the blockchain…'));
-        return;
-      }
-      const rows = rights.map((right) => {
-        const image = images.find((image) => image.image_id === right.imageId);
-        const revoke = actionButton('Revoke Access');
-        revoke.addEventListener('click', async () => {
-          if (await tracker.run(() => chain.ownerAction('revokeAccess', right.imageId, right.address), [revoke])) await load();
-        });
-        return [linkFor(image), element('code', '', right.address), right.purchased ? 'Purchased' : 'Granted',
-          statusBadge(right.active ? 'healthy' : 'degraded', right.active ? 'Active' : 'Temporarily inactive'), revoke];
-      });
-      result.replaceChildren(table(['Image', 'Wallet', 'Permission', 'Current access', 'Action'], rows));
-      return;
-    }
+    if (showingRights) return renderRights();
 
     const filtered = filterCatalog(images, {
-      search: search.value, status: statusChoice.select.value, cache: cacheChoice.select.value, access: accessChoice.select.value,
+      search: search.value, status: statusChoice.value, cache: cacheChoice.value, access: accessChoice.value,
     });
     const view = pageOf(filtered, currentPage);
     currentPage = view.number;
@@ -244,11 +197,7 @@ export function mountCatalog(container, state, ownerOnly = false) {
     }
     if (grid) {
       const gridNode = element('div', 'image-grid');
-      for (const image of view.items) {
-        const card = gridCard(image);
-        if (ownerOnly) card.querySelector('.image-card-body').append(ownerActions(image));
-        gridNode.append(card);
-      }
+      for (const image of view.items) gridNode.append(gridCard(image, ownerOnly ? ownerActions(image) : null));
       result.replaceChildren(gridNode);
       return;
     }
@@ -259,12 +208,11 @@ export function mountCatalog(container, state, ownerOnly = false) {
     });
     const headers = ['Title', 'ID', 'On-chain status', 'RAM cache', 'Access', 'Price', 'File', 'CID'];
     if (ownerOnly) headers.push('Actions');
-    result.replaceChildren(table(headers, rows));
+    result.replaceChildren(imageTable(headers, rows));
   }
 
   async function load() {
-    if (busy || signal.aborted) return;
-    busy = true;
+    if (refresh.disabled || signal.aborted) return;
     refresh.disabled = true;
     if (ownerOnly) downloads.value.textContent = 'Loading…';
     listingError = null;
@@ -274,8 +222,7 @@ export function mountCatalog(container, state, ownerOnly = false) {
         onOwnerStats: ownerOnly ? (count) => { downloads.value.textContent = count ?? 'Unavailable'; } : undefined });
       if (ownerOnly) {
         owned.value.textContent = String(images.length);
-        rights = null;
-        rightsError = false;
+        rights = undefined;
         grants.value.textContent = '—';
         withdraw.disabled = true;
         const [freshBalance, freshRights] = await Promise.allSettled([chain.balance(), chain.accessRights(images)]);
@@ -283,15 +230,13 @@ export function mountCatalog(container, state, ownerOnly = false) {
         balance.value.textContent = freshBalance.status === 'fulfilled' ? eth(freshBalance.value.amount) : 'Unavailable';
         balance.node.title = freshBalance.value?.paused ? 'Access Payment is paused.' : '';
         withdraw.disabled = !freshBalance.value?.amount || freshBalance.value.paused;
-        rightsError = freshRights.status === 'rejected';
-        rights = rightsError ? null : freshRights.value;
-        grants.value.textContent = rightsError ? 'Unavailable' : String(rights.filter((right) => right.active).length);
+        rights = freshRights.status === 'rejected' ? null : freshRights.value;
+        grants.value.textContent = rights === null ? 'Unavailable' : String(rights.filter((right) => right.active).length);
       }
     } catch (error) {
       if (ownerOnly) downloads.value.textContent = 'Unavailable';
-      listingError = error?.name === 'ApiError' ? error.message : actionMessage(error);
+      listingError = actionMessage(error);
     } finally {
-      busy = false;
       refresh.disabled = false;
       render();
     }
@@ -304,9 +249,7 @@ export function mountCatalog(container, state, ownerOnly = false) {
   layoutButtons.forEach((button, index) => button.addEventListener('click', () => { grid = index === 0; render(); }));
   imagesTab.addEventListener('click', () => { showingRights = false; render(); });
   grantsTab.addEventListener('click', () => { showingRights = true; render(); });
-  withdraw.addEventListener('click', async () => {
-    if (await tracker.run(chain.withdraw, [withdraw])) await load();
-  });
+  withdraw.addEventListener('click', () => void tracker.runAndRefresh(chain.withdraw, [withdraw]));
   void load();
 }
 

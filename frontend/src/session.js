@@ -1,4 +1,4 @@
-import { chainId, sameAddress } from './config.js';
+import { chainId, matchesWallet, sameAddress } from './config.js';
 import { ApiError } from './api.js';
 import { isWalletRejection } from './wallet.js';
 
@@ -7,7 +7,7 @@ function matchesScope(record, wallet, deployment) {
     record?.deployment_id === deployment.id;
 }
 
-function deploymentKey(deployment) {
+export function deploymentKey(deployment) {
   return deployment && JSON.stringify([deployment.chainId, deployment.id, ...deployment.contracts.map((item) => item.address)]);
 }
 
@@ -42,12 +42,17 @@ export function createSession({ wallet, api, onChange }) {
     state.message = message;
   }
 
-  async function updateWallet() {
-    if (!watchAccount) return;
+  function clearAccount(message) {
     const revision = ++walletRevision;
-    invalidate();
+    invalidate(message);
     state.account = null;
     notify();
+    return revision;
+  }
+
+  async function updateWallet() {
+    if (!watchAccount) return;
+    const revision = clearAccount();
     try {
       const account = await wallet.read();
       if (revision === walletRevision) state.account = account;
@@ -101,12 +106,7 @@ export function createSession({ wallet, api, onChange }) {
     snapshot,
     async start() {
       if (unwatch) return;
-      unwatch = wallet.watch(updateWallet, () => {
-        walletRevision += 1;
-        invalidate('The wallet disconnected.');
-        state.account = null;
-        notify();
-      });
+      unwatch = wallet.watch(updateWallet, () => clearAccount('The wallet disconnected.'));
       if (wallet.available) await updateWallet();
     },
     stop() {
@@ -141,11 +141,8 @@ export function createSession({ wallet, api, onChange }) {
       }, 'Switching network', 'You declined the network switch.');
     },
     disconnect() {
-      walletRevision += 1;
       watchAccount = false;
-      invalidate();
-      state.account = null;
-      notify();
+      clearAccount();
     },
     async signIn() {
       const { account, deployment } = state;
@@ -164,7 +161,7 @@ export function createSession({ wallet, api, onChange }) {
         signal.throwIfAborted();
         const current = await wallet.read();
         signal.throwIfAborted();
-        if (!sameAddress(current?.address, account.address) || current?.chainId !== account.chainId) {
+        if (!matchesWallet(current, account.address, account.chainId)) {
           await updateWallet();
           return;
         }
@@ -178,7 +175,7 @@ export function createSession({ wallet, api, onChange }) {
         signal.throwIfAborted();
         const latest = await wallet.read();
         signal.throwIfAborted();
-        if (!sameAddress(latest?.address, account.address) || latest?.chainId !== account.chainId) {
+        if (!matchesWallet(latest, account.address, account.chainId)) {
           await updateWallet();
           return;
         }

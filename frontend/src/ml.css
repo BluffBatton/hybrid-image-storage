@@ -4,17 +4,13 @@
   gap: 15px;
   min-width: 0;
 }
-.ml-workspace { margin-block: 16px; grid-template-columns: minmax(0, 1fr); }
-.ml-panel { grid-template-columns: minmax(0, 1fr); }
+.ml-workspace { margin-block: 16px; }
+.ml-workspace, .ml-panel { grid-template-columns: minmax(0, 1fr); }
 .ml-workspace > .ml-workspace { margin-block: 0; }
 .ml-workspace:empty { display: none; }
 .ml-forecast-details, .ml-oracle-state { scroll-margin-top: calc(var(--header-height) + 12px); }
-.ml-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.ml-data {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
+.ml-two, .ml-data { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ml-data, .ml-events { display: grid; gap: 8px; }
 .ml-data > div {
   min-width: 0;
   padding: 10px 12px;
@@ -52,7 +48,6 @@
 .ml-chart-interval { fill: none; stroke: var(--text-primary); stroke-width: 1.15; }
 .ml-explanation { color: var(--text-primary); font-size: 13px; }
 .ml-oracle-state { display: grid; gap: 10px; }
-.ml-events { display: grid; gap: 8px; }
 .ml-events li {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   border-top: 1px solid var(--border-default); padding: 8px 0; font-size: 13px;

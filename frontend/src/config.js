@@ -13,6 +13,14 @@ export function sameAddress(a, b) {
   return typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 }
 
+export function matchesWallet(account, address, expectedChain) {
+  return sameAddress(account?.address, address) && account.chainId === expectedChain;
+}
+
+export function validRecordId(value) {
+  return /^[1-9][0-9]{0,77}$/.test(value) && BigInt(value) < 2n ** 256n;
+}
+
 export function networkName(id) {
   if (id === '31337') return 'Hardhat Local';
   if (id === '11155111') return 'Sepolia';

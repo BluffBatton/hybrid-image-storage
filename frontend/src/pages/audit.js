@@ -1,22 +1,10 @@
-import { auditWindow, filterAudits, modelVersionLabel, reportHashResult, txHref } from '../audit.js';
+import { replaceRequest } from '../api.js';
+import { auditWindow, filterAudits, modelVersionLabel, reportHashResult } from '../audit.js';
 import { imageId, mlError } from '../ml.js';
-import { dataGrid, mlTable, panel } from '../ml-ui.js';
-import { actionButton, copyButton, element, field, imageNotice, pageHeading } from '../ui.js';
-
-export function transactionHash(hash, network) {
-  const wrapper = element('div', 'ml-hash');
-  if (!/^0x[0-9a-f]{64}$/i.test(hash ?? '')) { wrapper.textContent = 'Unavailable'; return wrapper; }
-  wrapper.append(element('code', '', hash), copyButton('transaction hash', hash));
-  const href = txHref(network, hash);
-  if (href) {
-    const link = element('a', '', 'View on Etherscan');
-    link.href = href;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    wrapper.append(link);
-  }
-  return wrapper;
-}
+import { dataGrid, panel } from '../ml-ui.js';
+import { txHashPattern } from '../image-contracts.js';
+import { transactionHash } from '../transaction-ui.js';
+import { actionButton, element, field, imageNotice, imageTable, pageHeading, submitButton } from '../ui.js';
 
 function dateTime(seconds) {
   return seconds <= 8_640_000_000_000n ? new Date(Number(seconds) * 1000).toISOString() : `${seconds} Unix seconds`;
@@ -24,7 +12,7 @@ function dateTime(seconds) {
 
 function modelFilter(value) {
   const candidate = value.trim();
-  if (candidate && !/^0x[0-9a-f]{64}$/i.test(candidate) && !/^[\x20-\x7e]{1,24}$/.test(candidate)) {
+  if (candidate && !txHashPattern.test(candidate) && !/^[\x20-\x7e]{1,24}$/.test(candidate)) {
     throw new Error('Enter a full bytes32 hex value or a legacy model label.');
   }
   return candidate;
@@ -110,7 +98,7 @@ export function mountAuditRecords(container, view, { relatedImage, selectedAudit
   const form = element('form', 'ml-form-fields');
   const image = element('input'); image.inputMode = 'numeric';
   const version = element('input');
-  const apply = actionButton('Apply filters'); apply.type = 'submit';
+  const apply = submitButton('Apply filters', 'secondary');
   const newer = actionButton('Newer audits');
   const older = actionButton('Older audits');
   const refresh = actionButton('Refresh audit');
@@ -128,10 +116,9 @@ export function mountAuditRecords(container, view, { relatedImage, selectedAudit
   let selected;
 
   async function load() {
-    pending?.abort();
+    pending = replaceRequest(pending, signal);
     selected?.abort();
-    pending = new AbortController();
-    const operation = AbortSignal.any([signal, pending.signal]);
+    const operation = pending.signal;
     list.replaceChildren(imageNotice('Reading on-chain audit records…'));
     details.replaceChildren();
     newer.disabled = older.disabled = true;
@@ -149,13 +136,12 @@ export function mountAuditRecords(container, view, { relatedImage, selectedAudit
       newer.disabled = page === 0;
       older.disabled = next === null;
       function select(record) {
-        selected?.abort();
-        selected = new AbortController();
-        recordView(record, details, view, AbortSignal.any([operation, selected.signal]));
+        selected = replaceRequest(selected, operation);
+        recordView(record, details, view, selected.signal);
       }
       list.replaceChildren(element('p', 'muted', ids.length ? `Scanned audit IDs ${ids[0]}–${examined}.` : 'No audit records in this selection.'));
       if (matched.length) {
-        list.append(mlTable(['Audit', 'Image', 'Model Version', 'Cache Decision', ''], matched.map((record) => {
+        list.append(imageTable(['Audit', 'Image', 'Model Version', 'Cache Decision', ''], matched.map((record) => {
           const show = actionButton(`View audit #${record.auditId}`);
           show.addEventListener('click', () => select(record), { signal: operation });
           return [`#${record.auditId}`, `#${record.imageId}`, element('code', '', record.modelVersion), record.shouldCache ? 'Cache' : 'Do not cache', show];
@@ -182,7 +168,7 @@ export function mountAuditRecords(container, view, { relatedImage, selectedAudit
   }, { signal });
   older.addEventListener('click', () => { cursors[++page] = next; void load(); }, { signal });
   newer.addEventListener('click', () => { page--; void load(); }, { signal });
-  refresh.addEventListener('click', () => void load(), { signal });
+  refresh.addEventListener('click', load, { signal });
   void load();
   return load;
 }
@@ -212,9 +198,8 @@ function mountEvents(root, { ledger, context }, signal) {
   let next = null;
   let current;
   async function load(through) {
-    current?.abort();
-    current = new AbortController();
-    const operation = AbortSignal.any([current.signal, signal]);
+    current = replaceRequest(current, signal);
+    const operation = current.signal;
     output.replaceChildren(imageNotice('Reading contract logs…'));
     older.disabled = true;
     try {
@@ -223,7 +208,7 @@ function mountEvents(root, { ledger, context }, signal) {
       next = events.next;
       older.disabled = next === null;
       output.replaceChildren(element('p', 'muted', `Blocks ${events.from}–${events.to}`));
-      if (events.items.length) output.append(mlTable(['Event', 'Contract', 'Block', 'Arguments', 'Transaction'], events.items.map((log) => {
+      if (events.items.length) output.append(imageTable(['Event', 'Contract', 'Block', 'Arguments', 'Transaction'], events.items.map((log) => {
         const args = element('dl', 'audit-event-args');
         for (const [key, value] of Object.entries(log.args)) args.append(element('dt', '', key), element('dd', '', value));
         return [log.name, log.contract, String(log.block), args, transactionHash(log.hash, context.deployment.chainId)];
@@ -248,9 +233,8 @@ export function mountAudit(container, route, view) {
   if (view.auditOffline && view.ledger) container.insertBefore(imageNotice('FastAPI is unavailable. Audit records and logs use the previously verified deployment through RPC.'), output);
   let current;
   function show(showEvents) {
-    current?.abort();
-    current = new AbortController();
-    const signal = AbortSignal.any([current.signal, view.context.signal]);
+    current = replaceRequest(current, view.context.signal);
+    const signal = current.signal;
     records.setAttribute('aria-pressed', String(!showEvents));
     events.setAttribute('aria-pressed', String(showEvents));
     if (showEvents) mountEvents(output, view, signal);

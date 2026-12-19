@@ -45,6 +45,69 @@ export function actionButton(text, kind = 'secondary') {
   return button;
 }
 
+export function submitButton(text, kind = 'primary') {
+  const button = actionButton(text, kind);
+  button.type = 'submit';
+  return button;
+}
+
+export function selectOptions(values) {
+  const select = element('select');
+  for (const [value, text] of values) {
+    const option = element('option', '', text);
+    option.value = value;
+    select.append(option);
+  }
+  return select;
+}
+
+export function pageControls() {
+  const pager = element('div', 'image-pager');
+  const previous = actionButton('Previous');
+  const next = actionButton('Next');
+  const count = element('span', 'muted');
+  pager.append(previous, count, next);
+  return { pager, previous, count, next };
+}
+
+export function cacheBadge(image) {
+  return statusBadge(image.in_ram_cache ? 'healthy' : '', image.in_ram_cache ? 'In RAM Cache' : 'Not Cached');
+}
+
+export function imageTable(headers, rows, name) {
+  const wrapper = element('div', 'image-table-wrap');
+  const table = element('table', 'image-table');
+  if (name) {
+    wrapper.classList.add('ml-table-wrap');
+    wrapper.tabIndex = 0;
+    wrapper.setAttribute('role', 'region');
+    wrapper.setAttribute('aria-label', name);
+    table.classList.add('ml-table');
+    table.setAttribute('aria-label', name);
+  }
+  const head = element('tr');
+  for (const name of headers) {
+    const th = element('th', '', name);
+    th.scope = 'col';
+    head.append(th);
+  }
+  const thead = element('thead');
+  thead.append(head);
+  const body = element('tbody');
+  for (const row of rows) {
+    const tr = element('tr');
+    for (const value of row) {
+      const cell = element('td');
+      cell.append(name ? value ?? 'Unavailable' : value);
+      tr.append(cell);
+    }
+    body.append(tr);
+  }
+  table.append(thead, body);
+  wrapper.append(table);
+  return wrapper;
+}
+
 export function field(label, input) {
   const wrapper = element('label', 'image-field');
   wrapper.append(element('span', '', label), input);
@@ -65,7 +128,7 @@ export function copyButton(label, value) {
   return button;
 }
 
-export function modal(title) {
+export function modal(title, signal) {
   const dialog = element('dialog', 'image-dialog');
   const header = element('header', 'image-dialog-header');
   const close = actionButton('Close');
@@ -73,8 +136,13 @@ export function modal(title) {
   const body = element('div', 'image-dialog-body');
   dialog.setAttribute('aria-label', title);
   dialog.append(header, body);
-  close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  const dismiss = () => dialog.close();
+  close.addEventListener('click', dismiss);
+  signal?.addEventListener('abort', dismiss, { once: true });
+  dialog.addEventListener('close', () => {
+    signal?.removeEventListener('abort', dismiss);
+    dialog.remove();
+  }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
   return { dialog, body, close };

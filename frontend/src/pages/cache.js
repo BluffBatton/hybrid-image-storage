@@ -1,7 +1,8 @@
+import { replaceRequest } from '../api.js';
 import { STORAGE_SOURCES } from '../integrity.js';
 import { amount, demoRange, ensureScope, mlError, requireOperator, utcToday, validDate } from '../ml.js';
-import { barChart, dataGrid, mlTable, panel } from '../ml-ui.js';
-import { actionButton, element, field, imageNotice, modal, pageHeading } from '../ui.js';
+import { barChart, dataGrid, panel } from '../ml-ui.js';
+import { actionButton, element, field, imageNotice, imageTable, modal, pageHeading, selectOptions, submitButton } from '../ui.js';
 
 const inBytes = (value) => Number.isFinite(value) ? `${amount(value, 0)} B` : null;
 const inPercent = (fraction) => Number.isFinite(fraction) ? `${amount(fraction * 100, 2)}%` : null;
@@ -95,7 +96,7 @@ function drawSimulation(data) {
     chart.append(barChart(data.strategies.map((item) => ({ name: item.display_name, value: read(item), selected: item === chosen })), title));
     graphs.append(chart);
   }
-  return [...result, graphs, mlTable(['Strategy', 'Hit Rate', 'Mean Latency', 'p95 Latency', 'Prefetch Bytes', 'Prefetch Ratio', 'Evictions',
+  return [...result, graphs, imageTable(['Strategy', 'Hit Rate', 'Mean Latency', 'p95 Latency', 'Prefetch Bytes', 'Prefetch Ratio', 'Evictions',
     'Capacity Violations', 'Latency Gain'], strategyRows(data), 'Offline strategies')];
 }
 
@@ -144,9 +145,8 @@ export function mountCache(container, { api, context }) {
     }, { signal });
   }
   async function loadRuntime() {
-    runtimeRequest?.abort();
-    runtimeRequest = new AbortController();
-    const request = AbortSignal.any([signal, runtimeRequest.signal]);
+    runtimeRequest = replaceRequest(runtimeRequest, signal);
+    const request = runtimeRequest.signal;
     refresh.disabled = true;
     runtime.replaceChildren(imageNotice('Loading live telemetry…'));
     try {
@@ -157,9 +157,8 @@ export function mountCache(container, { api, context }) {
     } finally { if (!request.aborted) refresh.disabled = false; }
   }
   async function loadSimulation() {
-    simulationRequest?.abort();
-    simulationRequest = new AbortController();
-    const request = AbortSignal.any([signal, simulationRequest.signal]);
+    simulationRequest = replaceRequest(simulationRequest, signal);
+    const request = simulationRequest.signal;
     output.replaceChildren(imageNotice('Loading offline simulation…'));
     try {
       const data = await api(`${SIMULATION}?format=json`, { signal: request });
@@ -170,8 +169,8 @@ export function mountCache(container, { api, context }) {
   }
   const retry = actionButton('Refresh simulation');
   controls.append(retry);
-  retry.addEventListener('click', () => void loadSimulation(), { signal });
-  refresh.addEventListener('click', () => void loadRuntime(), { signal });
+  retry.addEventListener('click', loadSimulation, { signal });
+  refresh.addEventListener('click', loadRuntime, { signal });
   if (context.deployment) void loadRuntime();
   else { runtime.append(imageNotice('Runtime telemetry requires an active deployment.')); refresh.disabled = true; }
   void loadSimulation();
@@ -182,16 +181,11 @@ function operatorTools(api, context, refresh) {
   const { signal } = context;
   const tools = panel('Cache operations');
   const form = element('form', 'ml-form-fields');
-  const mode = element('select');
-  for (const [value, label] of [['live_runtime', 'Live runtime'], ['synthetic_demo', 'Synthetic demo']]) {
-    const option = element('option', '', label);
-    option.value = value;
-    mode.append(option);
-  }
+  const mode = selectOptions([['live_runtime', 'Live runtime'], ['synthetic_demo', 'Synthetic demo']]);
   const date = element('input'); date.type = 'date';
   const budget = element('input'); budget.inputMode = 'numeric';
   const history = element('input'); history.type = 'checkbox'; history.checked = true;
-  const execute = actionButton('Execute Prefetch Plan', 'primary'); execute.type = 'submit';
+  const execute = submitButton('Execute Prefetch Plan');
   const clear = actionButton('Clear RAM Cache');
   const status = element('div', 'ml-workspace'); status.setAttribute('aria-live', 'polite');
   form.append(field('Mode', mode), field('UTC Forecast Date', date), field('Explicit Budget (B)', budget),
@@ -224,19 +218,16 @@ function operatorTools(api, context, refresh) {
     try {
       const request = cachePlanRequest({ mode: mode.value, date: date.value, budget: budget.value, fullHistory: history.checked });
       void operate('/api/cache/plan/execute', 'POST', request, (result) => [dataGrid(planFields(result)),
-        result.items.length ? mlTable(['Image', 'Plan Action', 'Transfer Result', 'In RAM After', 'Detail'], result.items.map((item) => [
+        result.items.length ? imageTable(['Image', 'Plan Action', 'Transfer Result', 'In RAM After', 'Detail'], result.items.map((item) => [
           `#${item.image_id}`, item.action, item.transfer_status, item.in_ram_cache_after == null ? null : item.in_ram_cache_after ? 'Yes' : 'No',
           item.error ?? item.reason ?? '—',
         ]), 'Prefetch plan items') : imageNotice('No per-image prefetch items.')]);
     } catch (error) { status.replaceChildren(imageNotice(error.message, 'error')); }
   }, { signal });
   clear.addEventListener('click', () => {
-    const { dialog, body } = modal('Clear RAM Cache');
+    const { dialog, body } = modal('Clear RAM Cache', signal);
     const confirm = actionButton('Confirm Clear RAM Cache', 'primary');
     body.append(element('p', '', 'This removes ready encrypted RAM entries. IPFS, cold storage, encryption keys, PostgreSQL, contracts, operation history and consumed daily budget are kept.'), confirm);
-    const close = () => dialog.close();
-    signal.addEventListener('abort', close, { once: true });
-    dialog.addEventListener('close', () => { signal.removeEventListener('abort', close); dialog.remove(); }, { once: true });
     confirm.addEventListener('click', () => {
       dialog.close();
       void operate('/api/cache/clear', 'DELETE', undefined, (result) => [imageNotice(`Cleared RAM entries: ${result.cleared_entries}.`)]);

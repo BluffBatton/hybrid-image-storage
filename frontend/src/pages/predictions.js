@@ -1,18 +1,13 @@
+import { replaceRequest } from '../api.js';
 import { exactForecast, forecastPageSize, latestImageForecast, oracleJobs, oracleStatus } from '../forecast-api.js';
-import { cacheDecision, amount, demoRange, ensureScope, features, forecastRequest, imageId, mlError,
-  modes, requireOperator, utcToday, validDate } from '../ml.js';
-import { forecastPanel, mlTable, panel, shapPanel } from '../ml-ui.js';
+import { cacheDecision, amount, demoRange, ensureScope, features, forecastInterval, forecastRequest, imageId, mlError,
+  modes, nominalCoverage, requireOperator, utcToday, validDate } from '../ml.js';
+import { forecastPanel, panel, shapPanel } from '../ml-ui.js';
 import { mountPublication } from '../oracle-ui.js';
-import { actionButton, element, field, imageNotice, pageHeading, statusBadge } from '../ui.js';
+import { actionButton, element, field, imageNotice, imageTable, pageControls, pageHeading, selectOptions, statusBadge, submitButton } from '../ui.js';
 
 function selectModes(values) {
-  const select = element('select');
-  for (const mode of values) {
-    const option = element('option', '', modes[mode] ?? 'All saved modes');
-    option.value = mode;
-    select.append(option);
-  }
-  return select;
+  return selectOptions(values.map((mode) => [mode, modes[mode] ?? 'All saved modes']));
 }
 
 function input(type, name) {
@@ -23,12 +18,6 @@ function input(type, name) {
   return node;
 }
 
-function button(text) {
-  const submit = actionButton(text, 'primary');
-  submit.type = 'submit';
-  return submit;
-}
-
 function forecastForm({ api, context }, onResult) {
   const view = panel('Run Forecast');
   const form = element('form', 'form-stack');
@@ -37,7 +26,7 @@ function forecastForm({ api, context }, onResult) {
   mode.name = 'mode';
   const inputs = element('div', 'ml-form-fields');
   const scope = element('p', 'muted');
-  const submit = button('Generate Forecast');
+  const submit = submitButton('Generate Forecast');
   const result = element('div');
   result.setAttribute('role', 'status');
   form.append(field('Forecast mode', mode), scope, inputs, submit, result);
@@ -133,13 +122,9 @@ export function mountPredictions(container, view) {
   const mode = selectModes(['', 'live_runtime', 'synthetic_demo']);
   const id = input('text', 'image_id');
   const date = input('date', 'forecast_date');
-  filter.append(field('Saved mode', mode), field('Image ID', id), field('Forecast date (UTC)', date), button('Apply filters'));
+  filter.append(field('Saved mode', mode), field('Image ID', id), field('Forecast date (UTC)', date), submitButton('Apply filters'));
   const body = element('div');
-  const pager = element('div', 'image-pager');
-  const previous = actionButton('Previous');
-  const next = actionButton('Next');
-  const pageLabel = element('span', 'muted');
-  pager.append(previous, pageLabel, next);
+  const { pager, previous, next, count: pageLabel } = pageControls();
   pager.hidden = true;
   list.append(filter, body, pager);
   const detail = element('div', 'ml-workspace');
@@ -148,7 +133,6 @@ export function mountPredictions(container, view) {
   let criteria = {};
   let loading;
   let selection;
-  let form;
   const names = new Map();
   const rowStates = new Map();
   const statuses = new Map();
@@ -158,7 +142,7 @@ export function mountPredictions(container, view) {
   if (context.operator) {
     const run = actionButton('Run Forecast', 'primary');
     run.setAttribute('aria-expanded', 'false');
-    form = forecastForm(view, (forecast) => {
+    const form = forecastForm(view, (forecast) => {
       void selectForecast(forecast, false);
       if (forecast.persisted) {
         criteria = {};
@@ -188,9 +172,8 @@ export function mountPredictions(container, view) {
   }
 
   async function selectForecast(forecast, refresh = true) {
-    selection?.abort();
-    selection = new AbortController();
-    const requestSignal = AbortSignal.any([signal, selection.signal]);
+    selection = replaceRequest(selection, signal);
+    const requestSignal = selection.signal;
     const selected = { ...context, signal: requestSignal };
     detail.replaceChildren(imageNotice('Loading forecast details…'));
     try {
@@ -217,15 +200,15 @@ export function mountPredictions(container, view) {
   }
 
   async function load() {
-    loading?.abort();
-    loading = new AbortController();
-    const requestSignal = AbortSignal.any([signal, loading.signal]);
+    loading = replaceRequest(loading, signal);
+    const requestSignal = loading.signal;
     rowStates.clear();
     pager.hidden = true;
     body.replaceChildren(imageNotice('Loading saved forecasts…'));
+    const localContext = { ...context, signal: requestSignal };
     const query = new URLSearchParams({ ...criteria, limit: String(forecastPageSize + 1), offset: String(page * forecastPageSize) });
     try {
-      const response = ensureScope(await api(`/api/ml/predictions?${query}`, { signal: requestSignal }), { ...context, signal: requestSignal });
+      const response = ensureScope(await api(`/api/ml/predictions?${query}`, { signal: requestSignal }), localContext);
       if (!response.items.length) {
         body.replaceChildren(imageNotice('No saved forecasts match these filters.'));
         pager.hidden = page === 0;
@@ -235,13 +218,12 @@ export function mountPredictions(container, view) {
         return;
       }
       const items = response.items.slice(0, forecastPageSize);
-      const localContext = { ...context, signal: requestSignal };
       const [jobs] = await Promise.all([
         oracleJobs(api, items, localContext).catch(() => null),
         Promise.all([...new Set(items.map((item) => item.image_id))].map((key) => nameFor(key, requestSignal))),
       ]);
       requestSignal.throwIfAborted();
-      body.replaceChildren(mlTable(
+      body.replaceChildren(imageTable(
         ['Image', 'UTC date', 'Mode', 'Forecast', 'Nominal interval', 'Cache decision', 'Publication', 'Details'],
         items.map((forecast) => {
           const open = actionButton(`View forecast #${forecast.forecast_id}`);
@@ -254,7 +236,7 @@ export function mountPredictions(container, view) {
           rowStates.set(forecast.forecast_id, { decision, publication });
           return [`#${forecast.image_id}${names.has(forecast.image_id) ? ' · ' + names.get(forecast.image_id) : ''}`,
             forecast.forecast_date, statusBadge('', modes[forecast.mode]), amount(forecast.predicted_count),
-            `${amount(forecast.interval_low)} – ${amount(forecast.interval_high)} · ${amount(forecast.nominal_coverage * 100, 2)}%`,
+            `${forecastInterval(forecast)} · ${nominalCoverage(forecast)}`,
             decision, publication, open];
         }), 'Saved forecasts'));
       pager.hidden = false;
@@ -307,9 +289,8 @@ export function mountImageForecast(container, id, view) {
   let selection;
   const models = api('/api/ml/models', { signal }).catch(() => null);
   async function load() {
-    selection?.abort();
-    selection = new AbortController();
-    const requestSignal = AbortSignal.any([signal, selection.signal]);
+    selection = replaceRequest(selection, signal);
+    const requestSignal = selection.signal;
     body.replaceChildren(imageNotice('Loading image forecast…'));
     try {
       const scoped = { ...context, signal: requestSignal };

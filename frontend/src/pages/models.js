@@ -1,13 +1,15 @@
 import { amount, knownModels, mlError, modelNames } from '../ml.js';
-import { barChart, dataGrid, mlTable, panel } from '../ml-ui.js';
-import { actionButton, copyButton, element, imageNotice, pageHeading } from '../ui.js';
+import { barChart, dataGrid, modelHash, panel } from '../ml-ui.js';
+import { actionButton, element, imageNotice, imageTable, pageHeading } from '../ui.js';
 
 const metrics = [
   ['test_mae', 'MAE'], ['test_rmse', 'RMSE'], ['test_wape', 'WAPE'],
 ];
 
+const bounds = (model, key) => [model[`${key}_ci95_low`], model[`${key}_ci95_high`]];
+
 function withInterval(model, key) {
-  const interval = [model[`${key}_ci95_low`], model[`${key}_ci95_high`]];
+  const interval = bounds(model, key);
   const suffix = key === 'test_wape' ? '%' : '';
   const value = element('span', 'mono', Number.isFinite(model[key]) ? amount(model[key]) + suffix : 'Unavailable');
   const cell = element('div', 'ml-metric-cell');
@@ -62,12 +64,9 @@ export function mountModels(container, { api, analysis, context }) {
     }
     const active = panel('Active production model');
     const registration = element('span', '', 'Checking on-chain registration…');
-    const hash = element('div', 'ml-hash');
-    if (response.selected_model_sha256) hash.append(element('code', '', response.selected_model_sha256),
-      copyButton('model SHA-256', response.selected_model_sha256));
     active.append(dataGrid([
       ['Model', modelNames[response.selected_model_id]], ['Configuration', response.selected_config_id],
-      ['Model SHA-256', hash.childElementCount ? hash : null], ['Contract registration', registration],
+      ['Model SHA-256', response.selected_model_sha256 ? modelHash(response.selected_model_sha256) : null], ['Contract registration', registration],
     ]), element('p', 'muted', 'The active configuration is set by the verified deployment manifest.'));
     void analysis.modelRegistered(response.selected_model_sha256, signal).then((registered) => {
       if (!signal.aborted) registration.textContent = registered ? 'Registered on-chain' : 'No registration on this deployment';
@@ -88,14 +87,14 @@ export function mountModels(container, { api, analysis, context }) {
       buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.textContent === title)));
       plot.replaceChildren(barChart(rows.map((model) => ({
         name: modelNames[model.model_id], value: model[key], selected: model.is_selected_production,
-        interval: [model[`${key}_ci95_low`], model[`${key}_ci95_high`]],
+        interval: bounds(model, key),
       })), `TEST ${title} by model with 95% confidence intervals`));
     }
     chart.append(controls, plot);
     display(...metrics[0]);
 
     const evaluation = panel('Evaluation and timing');
-    evaluation.append(mlTable(
+    evaluation.append(imageTable(
       ['Model', 'TEST MAE', 'TEST RMSE', 'TEST WAPE', 'TEST PICP', 'TEST MPIW', 'MAE gain', 'Training', 'Single inference', '1,000 images', 'File size'],
       rows.map((model) => {
         const baseline = model.model_id === 'baseline_persistence';
@@ -113,7 +112,7 @@ export function mountModels(container, { api, analysis, context }) {
     const method = response.selection_methodology ?? {};
     provenance.append(dataGrid([
       ['Selection', method.selection_split], ['Calibration', method.calibration_split], ['Final evaluation', method.final_evaluation_split],
-    ]), mlTable(['Model', 'VAL_SELECT MAE', 'VAL_CAL MAE', 'Model SHA-256'], rows.map((model) => [
+    ]), imageTable(['Model', 'VAL_SELECT MAE', 'VAL_CAL MAE', 'Model SHA-256'], rows.map((model) => [
       modelNames[model.model_id], amount(model.val_select_mae), amount(model.val_cal_mae),
       model.model_sha256 ? element('code', 'ml-break', model.model_sha256) : 'No file',
     ]), 'Selection, calibration and artifact hashes'));

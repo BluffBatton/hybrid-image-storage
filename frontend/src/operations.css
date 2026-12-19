@@ -12,14 +12,13 @@
   border-radius: 0;
 }
 .notification-tools { flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.notification-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.notification-list { display: grid; gap: 12px; }
 .notification-list li { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border-default); border-radius: var(--radius-panel); }
 .notification-list time { font-size: 12px; }
-.notification-list p { margin: 0; }
 .notification-list a, .notification-list .button { justify-self: start; }
-.audit-event-args { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.audit-event-args { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
 .audit-event-args dt { color: var(--text-secondary); }
-.audit-event-args dd { margin: 0; overflow-wrap: anywhere; }
+.audit-event-args dd { overflow-wrap: anywhere; }
 .cache-lru { margin: 0; padding-inline-start: 25px; max-height: 245px; overflow: auto; }
 .cache-lru li { padding-block: 5px; }
 .cache-occupancy { width: 100%; height: 10px; accent-color: var(--accent-primary); }

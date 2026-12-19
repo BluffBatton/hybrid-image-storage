@@ -1,3 +1,4 @@
+import { validRecordId } from './config.js';
 import { matchesDeployment, sameAddress } from './images.js';
 
 export const features = ['lag1', 'lag2', 'lag7', 'mean7', 'weekday'];
@@ -7,7 +8,6 @@ export const modelNames = {
   random_forest: 'Random Forest', lightgbm: 'LightGBM',
 };
 export const demoRange = { min: '2026-10-05', max: '2026-10-11' };
-const maxImageId = (1n << 256n) - 1n;
 const dayMs = 86_400_000;
 
 export class MlInputError extends Error {}
@@ -22,7 +22,7 @@ export const utcToday = () => new Date().toISOString().slice(0, 10);
 
 export function imageId(value) {
   const input = String(value).trim();
-  if (!/^[1-9][0-9]{0,77}$/.test(input) || BigInt(input) > maxImageId) throw new MlInputError('Enter a positive image ID within the uint256 range.');
+  if (!validRecordId(input)) throw new MlInputError('Enter a positive image ID within the uint256 range.');
   return input;
 }
 
@@ -40,19 +40,21 @@ export function utcPeriod(forecast) {
   return { start: new Date(start).toISOString().replace('.000Z', 'Z'), end: new Date(end).toISOString().replace('.000Z', 'Z') };
 }
 
-export function forecastRequest(mode, values, today = utcToday()) {
-  if (mode === 'adhoc_validation') {
-    const vector = {};
-    for (const name of features) {
-      const raw = String(values[name] ?? '').trim();
-      const value = Number(raw);
-      if (!raw || !Number.isFinite(value) || value < 0) throw new MlInputError(`${name} must be a non-negative finite number.`);
-      if (name !== 'mean7' && !Number.isSafeInteger(value)) throw new MlInputError(`${name} must be a whole number within the safe integer range.`);
-      if (name === 'weekday' && value > 6) throw new MlInputError('weekday must be a whole number from 0 (Monday) to 6 (Sunday).');
-      vector[name] = value;
-    }
-    return { features: vector };
+function validationFeatures(values) {
+  const vector = {};
+  for (const name of features) {
+    const raw = String(values[name] ?? '').trim();
+    const value = Number(raw);
+    if (!raw || !Number.isFinite(value) || value < 0) throw new MlInputError(`${name} must be a non-negative finite number.`);
+    if (name !== 'mean7' && !Number.isSafeInteger(value)) throw new MlInputError(`${name} must be a whole number within the safe integer range.`);
+    if (name === 'weekday' && value > 6) throw new MlInputError('weekday must be a whole number from 0 (Monday) to 6 (Sunday).');
+    vector[name] = value;
   }
+  return vector;
+}
+
+export function forecastRequest(mode, values, today = utcToday()) {
+  if (mode === 'adhoc_validation') return { features: validationFeatures(values) };
   if (!['live_runtime', 'synthetic_demo'].includes(mode)) throw new MlInputError('Choose a forecast mode.');
   const payload = { mode, image_id: imageId(values.image_id) };
   const date = values.forecast_date;
@@ -70,6 +72,14 @@ export function forecastRequest(mode, values, today = utcToday()) {
   }
   if (date) payload.forecast_date = date;
   return payload;
+}
+
+export function forecastInterval(forecast) {
+  return `${amount(forecast.interval_low)} – ${amount(forecast.interval_high)}`;
+}
+
+export function nominalCoverage(forecast) {
+  return amount(forecast.nominal_coverage * 100, 2) + '%';
 }
 
 export function cacheDecision(value) {

@@ -6,7 +6,7 @@ import { downloadVerified, sha256, STORAGE_SOURCES, verifyHashes } from '../inte
 import { transactionTracker } from '../transaction-ui.js';
 import { mountAuditRecords } from './audit.js';
 import { mountImageForecast } from './predictions.js';
-import { actionButton, copyButton, element, field, icon, imageNotice, modal, pageHeading, statusBadge } from '../ui.js';
+import { actionButton, cacheBadge, copyButton, element, field, icon, imageNotice, modal, pageHeading, statusBadge, submitButton } from '../ui.js';
 
 const tabs = [['details', 'Details'], ['access', 'Access'], ['predictions', 'Predictions'], ['audit', 'Audit']];
 const PREVIEW_CHECK_MS = 4_000;
@@ -60,7 +60,7 @@ export function mountImageDetails(container, route, view) {
     return;
   }
 
-  const tracker = transactionTracker(container, chain, context);
+  const tracker = transactionTracker(container, chain, context, refresh);
   const nav = element('nav', 'image-tabs');
   nav.setAttribute('aria-label', 'Image details views');
   for (const [value, label] of tabs) {
@@ -88,13 +88,12 @@ export function mountImageDetails(container, route, view) {
   let previewUrl;
   let downloading = false;
   let polling = false;
-  let refreshing = false;
   const downloadStatus = element('div', 'image-download-status');
   const fileStatus = element('div', 'image-download-status');
   const preview = element('img', 'verified-image');
   preview.hidden = true;
   const download = actionButton('Download & Verify SHA-256', 'primary');
-  download.addEventListener('click', () => void handleDownload());
+  download.addEventListener('click', handleDownload);
 
   function clearPreview(clearStatus = true) {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -120,8 +119,8 @@ export function mountImageDetails(container, route, view) {
   }
 
   async function refresh() {
-    if (refreshing || signal.aborted) return;
-    refreshing = reload.disabled = true;
+    if (reload.disabled || signal.aborted) return;
+    reload.disabled = true;
     try {
       metadata = await readImage(api, id, context);
       await refreshChain();
@@ -131,10 +130,10 @@ export function mountImageDetails(container, route, view) {
       if (!signal.aborted) content.replaceChildren(imageNotice(error?.name === 'ApiError' ? error.message :
         'Image details could not be loaded.', 'failed'));
     } finally {
-      refreshing = reload.disabled = false;
+      reload.disabled = false;
     }
   }
-  reload.addEventListener('click', () => void refresh());
+  reload.addEventListener('click', refresh);
 
   function render() {
     if (signal.aborted || !metadata) return;
@@ -168,23 +167,24 @@ export function mountImageDetails(container, route, view) {
     main.append(list, element('h3', 'storage-heading', 'Storage Layers'));
     const layers = element('div', 'image-badges');
     layers.append(storageBadge('IPFS', metadata.in_ipfs), storageBadge('Cold Storage', metadata.in_cold_storage),
-      statusBadge(metadata.in_ram_cache ? 'healthy' : '', metadata.in_ram_cache ? 'In RAM Cache' : 'Not Cached'));
+      cacheBadge(metadata));
     main.append(layers);
 
     const tools = element('section', 'image-panel image-tools');
+    const accessible = mayDownload();
     const statusLabel = !address ? 'Sign in to check access' : !chainState ? 'Access could not be verified' :
-      mayDownload() ? 'Accessible' : 'Locked';
-    const status = statusBadge(mayDownload() ? 'healthy' : '', statusLabel);
-    download.disabled = downloading || !mayDownload();
-    download.title = mayDownload() ? '' : 'Confirmed current access is required to download';
+      accessible ? 'Accessible' : 'Locked';
+    const status = statusBadge(accessible ? 'healthy' : '', statusLabel);
+    download.disabled = downloading || !accessible;
+    download.title = accessible ? '' : 'Confirmed current access is required to download';
     const purchase = actionButton('Purchase Access');
-    purchase.disabled = !address || !chainState || mayDownload() || !selling ||
+    purchase.disabled = !address || !chainState || accessible || !selling ||
       currentStatus !== 'Active' || Boolean(chainState?.registryPaused || chainState?.paymentPaused);
     purchase.addEventListener('click', () => void showPurchase(purchase));
     const buttons = element('div', 'image-actions');
     buttons.append(download, purchase);
     tools.append(element('h2', '', 'Image access'), status);
-    if (!mayDownload()) {
+    if (!accessible) {
       const placeholder = element('div', 'image-thumb locked');
       placeholder.append(icon('lock-keyhole'), element('span', '', 'Protected image'));
       tools.append(placeholder, element('p', 'muted', address ? 'Download requires current on-chain access.' : 'Sign in with your wallet to purchase or download.'));
@@ -226,7 +226,8 @@ export function mountImageDetails(container, route, view) {
       panel.append(imageNotice('Only the current on-chain owner can manage this image.'));
       return panel;
     }
-    const changeAvailable = chainState.status === 'Active' && !chainState.registryPaused && !chainState.paymentPaused;
+    const active = chainState.status === 'Active';
+    const changeAvailable = active && !chainState.registryPaused && !chainState.paymentPaused;
     const sale = element('form', 'form-stack owner-form');
     sale.append(element('h3', '', 'Sale terms'));
     const price = element('input');
@@ -237,13 +238,12 @@ export function mountImageDetails(container, route, view) {
     enabled.id = 'sale-enabled';
     enabled.type = 'checkbox';
     enabled.checked = chainState.sale;
-    const save = actionButton('Set Sale', 'primary');
-    save.type = 'submit';
+    const save = submitButton('Set Sale');
     save.disabled = !changeAvailable;
     sale.addEventListener('submit', (event) => {
       event.preventDefault();
       const listed = enabled.checked;
-      void ownerOperation(() => chain.ownerAction('setSale', id, salePrice(price.value, listed), listed), [save, price, enabled]);
+      void tracker.runAndRefresh(() => chain.ownerAction('setSale', id, salePrice(price.value, listed), listed), [save, price, enabled]);
     });
     sale.append(field('Price (ETH)', price), field('Enable sale', enabled), save);
 
@@ -259,7 +259,7 @@ export function mountImageDetails(container, route, view) {
     grant.disabled = !changeAvailable;
     const actions = element('div', 'image-actions');
     actions.append(grant, revoke);
-    const change = (method) => void ownerOperation(() =>
+    const change = (method) => void tracker.runAndRefresh(() =>
       chain.ownerAction(method, id, recipientAddress(recipient.value)), [grant, revoke, recipient]);
     grant.addEventListener('click', () => change('grantAccess'));
     revoke.addEventListener('click', () => change('revokeAccess'));
@@ -268,17 +268,11 @@ export function mountImageDetails(container, route, view) {
 
     const lifecycle = element('section', 'form-stack owner-form');
     lifecycle.append(element('h3', '', 'On-chain status'));
-    const toggle = actionButton(chainState.status === 'Active' ? 'Suspend Image' : 'Activate Image');
+    const toggle = tracker.statusButton(id, active);
     toggle.disabled = chainState.registryPaused;
-    toggle.addEventListener('click', () => void ownerOperation(() =>
-      chain.ownerAction(chainState.status === 'Active' ? 'suspendImage' : 'activateImage', id), [toggle]));
-    lifecycle.append(statusBadge(chainState.status === 'Active' ? 'healthy' : 'degraded', chainState.status), toggle);
+    lifecycle.append(statusBadge(active ? 'healthy' : 'degraded', chainState.status), toggle);
     panel.append(sale, access, lifecycle);
     return panel;
-  }
-
-  async function ownerOperation(send, controls) {
-    if (await tracker.run(send, controls)) await refresh();
   }
 
   async function showPurchase(button) {
@@ -286,7 +280,7 @@ export function mountImageDetails(container, route, view) {
     try {
       const quotedPrice = await chain.quote(id);
       signal.throwIfAborted();
-      const { dialog, body } = modal('Confirm purchase');
+      const { dialog, body } = modal('Confirm purchase', signal);
       const info = element('dl', 'image-metadata');
       addMetadata(info, 'Image', `${metadata.title} (#${id})`);
       addMetadata(info, 'Network', `${networkName(deployment.chainId)} (${deployment.chainId})`);
@@ -294,12 +288,10 @@ export function mountImageDetails(container, route, view) {
       const confirm = actionButton('Confirm Purchase', 'primary');
       confirm.addEventListener('click', async () => {
         dialog.close();
-        if (await tracker.run(() => chain.purchase(id, quotedPrice), [download, button])) {
-          await refresh();
-          if (!mayDownload()) tracker.report('failed', 'The transaction confirmed, but current access could not be verified.');
-        } else await refresh();
+        const confirmed = await tracker.run(() => chain.purchase(id, quotedPrice), [download, button]);
+        await refresh();
+        if (confirmed && !mayDownload()) tracker.report('failed', 'The transaction confirmed, but current access could not be verified.');
       }, { once: true });
-      signal.addEventListener('abort', () => dialog.close(), { once: true });
       body.append(info, confirm);
     } catch (error) {
       tracker.report('failed', actionMessage(error, chain.contracts), null);
@@ -364,7 +356,7 @@ export function mountImageDetails(container, route, view) {
   }
 
   async function checkPreview() {
-    if (!address || !chainState || polling || refreshing || downloading || signal.aborted || tab !== 'details') return;
+    if (!address || !chainState || polling || reload.disabled || downloading || signal.aborted || tab !== 'details') return;
     polling = true;
     const initial = chainState;
     try {

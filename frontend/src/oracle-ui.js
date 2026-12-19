@@ -2,7 +2,8 @@ import { auditRequest, exactForecast, oracleJobs, oracleStatus } from './forecas
 import { sameForecast, txHashPattern } from './ml-chain.js';
 import { cacheDecision, mlError, MlInputError, modes, requireOperator } from './ml.js';
 import { dataGrid, panel } from './ml-ui.js';
-import { actionButton, copyButton, element, field, imageNotice } from './ui.js';
+import { appendTransaction } from './transaction-ui.js';
+import { actionButton, element, field, imageNotice } from './ui.js';
 
 const pollable = new Set(['pending', 'prepared', 'submitted', 'blocked_paused']);
 
@@ -22,8 +23,7 @@ export function mountPublication(container, initial, { api, analysis, context, o
   let job;
   let verified = null;
   let message = '';
-  let checking = false;
-  let busy = false;
+  let pending = null;
   let timer;
   let plannedHere = false;
   const allowCold = element('input');
@@ -41,14 +41,13 @@ export function mountPublication(container, initial, { api, analysis, context, o
 
   function draw() {
     if (signal.aborted) return;
-    plan.hidden = coldField.hidden = typeof forecast.should_cache === 'boolean';
-    publish.disabled = busy || checking || typeof forecast.should_cache !== 'boolean' ||
-      job?.status === 'confirmed' || job?.status === 'failed_permanent';
-    plan.disabled = refresh.disabled = busy || checking;
-    allowCold.disabled = plan.disabled;
+    const decided = typeof forecast.should_cache === 'boolean';
+    plan.hidden = coldField.hidden = decided;
+    plan.disabled = refresh.disabled = allowCold.disabled = Boolean(pending);
+    publish.disabled = plan.disabled || !decided || job?.status === 'confirmed' || job?.status === 'failed_permanent';
     const status = job?.status === 'confirmed' ?
       verified === true ? 'Confirmed on-chain' : verified === false ? 'Confirmation not verified' : 'Verifying on-chain confirmation…' :
-      oracleStatus[job?.status] ?? (checking ? 'Checking publication…' : job === null ? 'Not published' : 'Status unavailable');
+      oracleStatus[job?.status] ?? (pending === 'check' ? 'Checking publication…' : job === null ? 'Not published' : 'Status unavailable');
     onJobChange?.(forecast.forecast_id, status);
     state.replaceChildren(dataGrid([
       ['Forecast ID', forecast.forecast_id], ['Cache decision', cacheDecision(forecast.should_cache)],
@@ -58,14 +57,7 @@ export function mountPublication(container, initial, { api, analysis, context, o
     ]));
     if (txHashPattern.test(job?.tx_hash ?? '')) {
       const transaction = element('p', 'ml-hash');
-      transaction.append(element('code', '', job.tx_hash), copyButton('transaction hash', job.tx_hash));
-      if (deployment.chainId === '11155111') {
-        const link = element('a', 'image-link', 'View on Etherscan');
-        link.href = `https://sepolia.etherscan.io/tx/${job.tx_hash}`;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        transaction.append(link);
-      }
+      appendTransaction(transaction, job.tx_hash, deployment.chainId, 'image-link');
       state.append(transaction);
     }
     if (!plan.hidden) state.append(element('p', 'muted',
@@ -82,51 +74,38 @@ export function mountPublication(container, initial, { api, analysis, context, o
     catch { verified = false; }
   }
 
-  function schedule() {
-    clearTimeout(timer);
-    if (!signal.aborted && pollable.has(job?.status)) timer = setTimeout(() => void check(), 4_000);
-  }
-
-  async function check() {
-    if (checking || busy || signal.aborted) return;
-    checking = true;
-    message = '';
-    draw();
-    try {
-      job = (await oracleJobs(api, [forecast], context)).get(forecast.forecast_id) ?? null;
-      await verify();
-    } catch (error) {
-      job = undefined;
-      verified = null;
-      message = mlError(error, 'Publication status could not be read. Refresh to retry.');
-    } finally {
-      checking = false;
-      draw();
-      schedule();
-    }
+  async function readJob() {
+    job = (await oracleJobs(api, [forecast], context)).get(forecast.forecast_id) ?? null;
+    await verify();
   }
 
   async function execute(action) {
-    if (busy || checking || signal.aborted) return;
-    clearTimeout(timer);
-    busy = true;
+    if (pending || signal.aborted) return;
+    if (action) clearTimeout(timer);
+    pending = action ? 'action' : 'check';
     message = '';
     draw();
     try {
-      await requireOperator(api, context);
-      await action();
+      if (action) {
+        await requireOperator(api, context);
+        await action();
+      } else await readJob();
     } catch (error) {
-      message = mlError(error, 'The action could not be completed. Refresh the forecast and try again.');
-      if (!signal.aborted && [409, 502, 503, 0].includes(error?.status)) {
-        try {
-          job = (await oracleJobs(api, [forecast], context)).get(forecast.forecast_id) ?? null;
-          await verify();
-        } catch { job = undefined; }
+      if (!action) {
+        job = undefined;
+        verified = null;
+        message = mlError(error, 'Publication status could not be read. Refresh to retry.');
+      } else {
+        message = mlError(error, 'The action could not be completed. Refresh the forecast and try again.');
+        if (!signal.aborted && [409, 502, 503, 0].includes(error?.status)) {
+          try { await readJob(); } catch { job = undefined; }
+        }
       }
     } finally {
-      busy = false;
+      pending = null;
       draw();
-      schedule();
+      clearTimeout(timer);
+      if (!signal.aborted && pollable.has(job?.status)) timer = setTimeout(() => void execute(), 4_000);
     }
   }
 
@@ -157,7 +136,7 @@ export function mountPublication(container, initial, { api, analysis, context, o
     job = response.job;
     await verify();
   }));
-  refresh.addEventListener('click', () => void check());
+  refresh.addEventListener('click', () => void execute());
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
-  void check();
+  void execute();
 }

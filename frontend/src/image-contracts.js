@@ -1,5 +1,5 @@
 import { Contract, isAddress, JsonRpcProvider, parseEther, ZeroAddress } from 'ethers';
-import { chainId } from './config.js';
+import { chainId, matchesWallet } from './config.js';
 import { sameAddress, UploadInputError } from './images.js';
 import { isWalletRejection } from './wallet.js';
 
@@ -127,11 +127,16 @@ export function imageChain(deployment, wallet, { address, signal, isAuthorized }
   const checkRead = () => checkReadNetwork(provider, deployment.chainId, signal,
     'Connect a wallet on the active network to continue.', ImageActionError);
 
+  function requireSession() {
+    signal.throwIfAborted();
+    if (!isAuthorized()) throw new ImageActionError('Your wallet session ended. Sign in again.');
+  }
+
   async function writer(contract, ownerImage) {
     signal.throwIfAborted();
     if (!isAuthorized() || !wallet.provider) throw new ImageActionError('Sign in with your wallet to continue.');
     const connected = await wallet.read();
-    if (!sameAddress(connected?.address, address) || connected?.chainId !== deployment.chainId) {
+    if (!matchesWallet(connected, address, deployment.chainId)) {
       throw new ImageActionError('The account or network changed. Sign in again.');
     }
     await checkRead();
@@ -145,8 +150,7 @@ export function imageChain(deployment, wallet, { address, signal, isAuthorized }
       throw new ImageActionError('Only the current on-chain owner can do this.');
     }
     const signer = await wallet.provider.getSigner(address);
-    signal.throwIfAborted();
-    if (!isAuthorized()) throw new ImageActionError('Your wallet session ended. Sign in again.');
+    requireSession();
     return contract.connect(signer);
   }
 
@@ -207,8 +211,7 @@ export function imageChain(deployment, wallet, { address, signal, isAuthorized }
     async register(cid, originalHash, beforeSend) {
       const contract = await writer(registry);
       await contract.registerImage.staticCall(cid, originalHash);
-      signal.throwIfAborted();
-      if (!isAuthorized()) throw new ImageActionError('Your wallet session ended. Sign in again.');
+      requireSession();
       beforeSend();
       return contract.registerImage(cid, originalHash);
     },
@@ -217,8 +220,7 @@ export function imageChain(deployment, wallet, { address, signal, isAuthorized }
       const contract = await writer(payment);
       if (await quote(id) !== quotedPrice) throw new ImageActionError('The price changed. Review the current price and try again.');
       const block = await this.latestBlock();
-      signal.throwIfAborted();
-      if (!isAuthorized()) throw new ImageActionError('Your wallet session ended. Sign in again.');
+      requireSession();
       return contract.buyAccess(id, BigInt(block.timestamp) + PURCHASE_SECONDS, { value: quotedPrice });
     },
     async ownerAction(method, id, ...args) {
@@ -234,8 +236,7 @@ export function imageChain(deployment, wallet, { address, signal, isAuthorized }
       const contract = await writer(payment);
       const amount = await payment.balanceOf(address);
       if (amount === 0n) throw new ImageActionError('There is no balance to withdraw.');
-      signal.throwIfAborted();
-      if (!isAuthorized()) throw new ImageActionError('Your wallet session ended. Sign in again.');
+      requireSession();
       return contract.withdraw(amount);
     },
     async accessRights(images) {

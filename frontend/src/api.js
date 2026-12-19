@@ -16,6 +16,13 @@ export class ApiError extends Error {
   }
 }
 
+// A newer request cancels only its predecessor. Leaving the page cancels both.
+export function replaceRequest(previous, parent) {
+  previous?.abort();
+  const controller = new AbortController();
+  return { signal: AbortSignal.any([parent, controller.signal]), abort: () => controller.abort() };
+}
+
 export function createApiClient(baseUrl, { getSession, onUnauthorized, fetcher = globalThis.fetch } = {}) {
   let base;
   try {

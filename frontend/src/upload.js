@@ -1,9 +1,7 @@
-import { actionMessage, ImageActionError, waitForTransaction } from './image-contracts.js';
+import { actionMessage, ImageActionError, txHashPattern, waitForTransaction } from './image-contracts.js';
 import { IMAGE_TYPES, imagePath, matchesDeployment, sameAddress, validateUpload } from './images.js';
 import { isWalletRejection } from './wallet.js';
-import { actionButton, copyButton, element, field, modal } from './ui.js';
-
-const hexHash = /^0x[0-9a-f]{64}$/i;
+import { actionButton, copyButton, element, field, modal, submitButton } from './ui.js';
 
 export function uploadKey({ deployment, address }) {
   return `hybrid-storage:upload:${deployment.chainId}:${deployment.id}:${address.toLowerCase()}`;
@@ -17,8 +15,8 @@ export function uploadJournal(storage, context) {
       if (!stored) return null;
       const record = JSON.parse(stored);
       if (typeof record.uploadId !== 'string' || typeof record.cid !== 'string' ||
-          !hexHash.test(record.originalHash) || !Number.isSafeInteger(record.fromBlock) || record.fromBlock < 0 ||
-          (record.txHash !== null && !hexHash.test(record.txHash))) {
+          !txHashPattern.test(record.originalHash) || !Number.isSafeInteger(record.fromBlock) || record.fromBlock < 0 ||
+          (record.txHash !== null && !txHashPattern.test(record.txHash))) {
         throw new ImageActionError('The pending upload record could not be read. Check your wallet activity before trying again.');
       }
       return record;
@@ -134,29 +132,24 @@ export function mountUploadButton({ api, chain, context, session }, { small = fa
   }
 
   open.addEventListener('click', () => {
-    const { dialog, body, close } = modal('Upload Image');
-    const form = document.createElement('form');
-    form.className = 'form-stack';
-    const title = document.createElement('input');
+    const { dialog, body, close } = modal('Upload Image', context.signal);
+    const form = element('form', 'form-stack');
+    const title = element('input');
     title.id = 'upload-title';
     title.name = 'title';
     title.required = true;
     title.maxLength = 200;
-    const file = document.createElement('input');
+    const file = element('input');
     file.id = 'upload-file';
     file.name = 'file';
     file.type = 'file';
     file.accept = IMAGE_TYPES.join(',');
     file.required = true;
-    const note = document.createElement('p');
-    note.className = 'muted';
-    note.textContent = 'JPEG, PNG or WebP · up to 10 MiB';
-    const submit = actionButton('Prepare Upload', 'primary');
-    submit.type = 'submit';
+    const note = element('p', 'muted', 'JPEG, PNG or WebP · up to 10 MiB');
+    const submit = submitButton('Prepare Upload');
     const retry = actionButton('Retry Confirmation', 'primary');
-    const progress = document.createElement('div');
+    const progress = element('div', 'upload-progress');
     progress.setAttribute('role', 'status');
-    progress.className = 'upload-progress';
     let running = false;
     const signal = context.signal;
     const report = (state, message, hash) => {
@@ -171,6 +164,7 @@ export function mountUploadButton({ api, chain, context, session }, { small = fa
       form.hidden = Boolean(pending);
       retry.hidden = !pending;
       if (pending) report('pending', 'Registration awaits confirmation. Retry without sending another transaction.', pending.txHash);
+      return pending;
     }
 
     async function run(operation) {
@@ -195,7 +189,7 @@ export function mountUploadButton({ api, chain, context, session }, { small = fa
       } catch (error) {
         if (!signal.aborted && dialog.open) {
           let pending;
-          try { renderPending(); pending = journal.read(); } catch {}
+          try { pending = renderPending(); } catch {}
           const message = actionMessage(error, chain.contracts);
           report('failed', pending ? `${message} Use Retry Confirmation to resume.` : message, pending?.txHash);
         }
@@ -213,7 +207,6 @@ export function mountUploadButton({ api, chain, context, session }, { small = fa
     });
     retry.addEventListener('click', () => void run(flow.retry));
     dialog.addEventListener('cancel', (event) => { if (running) event.preventDefault(); });
-    signal.addEventListener('abort', () => dialog.close(), { once: true });
     dialog.addEventListener('close', showUpload);
     body.append(form, retry, progress);
     try { renderPending(); } catch {
