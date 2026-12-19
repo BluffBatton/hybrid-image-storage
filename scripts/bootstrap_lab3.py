@@ -14,9 +14,9 @@ from hexbytes import HexBytes
 from starlette.responses import JSONResponse
 
 from backend.api.app import create_app
-from backend.api.config import ApiConfig
+from backend.api.config import ApiConfig, ApiConfigError
 from backend.blockchain_client import get_image_record, load_deployment, register_image_on_chain, set_sale
-from backend.db import get_connection, init_schema
+from backend.db import get_connection
 from backend.ipfs_client import ipfs_version
 from oracle.preparation import load_verified_oracle_forecaster
 from scripts.lab3_artifacts import verify_files
@@ -56,18 +56,27 @@ def verified_deployment(config: ApiConfig):
 
 def create_compose_app():
     config = ApiConfig.from_env(load_dotenv=False, allow_degraded_startup=False)
+    verify_files(config.artifacts_dir)
     _, manifest, key = verified_deployment(config)
+    ipfs_version(config.ipfs_api_url, timeout=4)
+    forecaster = load_verified_oracle_forecaster(
+        artifacts_dir=config.artifacts_dir, trusted_manifest_path=config.trusted_manifest_path,
+    )
+    if manifest["chainInstance"] != SESSION_PATH.read_text(encoding="ascii"):
+        raise RuntimeError("Hardhat restarted during startup. Check the local deployment.")
     os.environ["ORACLE_PRIVATE_KEY"] = key
-    app = create_app(config=config)
+    # Strict FastAPI lifespan initializes PostgreSQL and checks the configured chain scope.
+    app = create_app(config=config, forecaster=forecaster)
     session = manifest["chainInstance"]
 
     @app.middleware("http")
     async def reject_restarted_chain(request, call_next):
         try:
-            if SESSION_PATH.read_text(encoding="ascii") == session:
-                return await call_next(request)
+            current = SESSION_PATH.read_text(encoding="ascii")
         except OSError:
-            pass
+            current = None
+        if current == session:
+            return await call_next(request)
         return JSONResponse({"detail": "Local Hardhat restarted. Confirm the new deployment."}, status_code=503)
 
     return app
@@ -158,18 +167,13 @@ def main():
         except (httpx.HTTPError, RuntimeError):
             return 1
     try:
-        config = ApiConfig.from_env(load_dotenv=False, allow_degraded_startup=False)
         if action == "serve":
-            verify_files(config.artifacts_dir)
-            verified_deployment(config)
-            ipfs_version(config.ipfs_api_url, timeout=4)
-            load_verified_oracle_forecaster(artifacts_dir=config.artifacts_dir,
-                                            trusted_manifest_path=config.trusted_manifest_path)
-            init_schema(config.database_url)
-            print("Local deployment, PostgreSQL, Kubo and frozen model verified.")
-            os.execv(sys.executable, [sys.executable, "-m", "uvicorn", "scripts.bootstrap_lab3:create_compose_app",
-                                      "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"])
-        elif action == "seed":
+            import uvicorn
+
+            uvicorn.run(create_compose_app(), host="0.0.0.0", port=8000, workers=1)
+            return 0
+        config = ApiConfig.from_env(load_dotenv=False, allow_degraded_startup=False)
+        if action == "seed":
             seed(config)
         elif action == "map-e2e" and len(sys.argv) == 3:
             if os.environ.get("LAB3_DEMO_SEED") != "0":
@@ -181,6 +185,12 @@ def main():
             map_image(config.database_url, config.deployment_id, chain.image_registry.address, image_id)
         else:
             raise RuntimeError("Expected serve, seed, health or map-e2e.")
+    except ApiConfigError as error:
+        if str(error).startswith("Deployment manifest not found"):
+            print("Local deployment manifest missing. Check the deploy service and volume.", file=sys.stderr)
+        else:
+            print("Invalid Lab 3 API configuration. Check the local environment and deployment.", file=sys.stderr)
+        return 1
     except RuntimeError as error:
         print(str(error), file=sys.stderr)
         return 1

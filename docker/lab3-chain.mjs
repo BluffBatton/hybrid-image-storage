@@ -54,6 +54,9 @@ async function deploy(reinitialize) {
   }
   if (previous && !reinitialize) throw new Error('Stale local deployment. Stop API/frontend and explicitly run deploy reinitialize.');
   if (reinitialize && !previous) throw new Error('No previous deployment to reinitialize.');
+  if (!previous && await rpc(url, 'eth_blockNumber') !== '0x0') {
+    throw new Error('Missing deployment manifest on a non-empty chain. Inspect the deployment volume before proceeding.');
+  }
   const staging = state + '/deployment-' + randomUUID() + '.json';
   const result = spawnSync(process.execPath, [hardhat, 'run', '--no-compile', 'scripts/deploy.ts', '--network', 'localhost', '--build-profile', 'default'], {
     env: { ...process.env, ETHEREUM_RPC_URL: url, LOCAL_DEPLOYMENT_OUTPUT: staging },

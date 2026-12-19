@@ -72,9 +72,9 @@ def _configure_local_api_check(env: dict[str, str], manifest: Path) -> str:
     return db_url
 
 
-def _local_hardhat_keys() -> list[str]:
+def _local_hardhat_keys(port: int = 8545) -> list[str]:
     """Load the installed Hardhat defaults in memory and verify them against the local test node."""
-    w3 = Web3(Web3.HTTPProvider("http://127.0.0.1:8545", request_kwargs={"timeout": 3.0}))
+    w3 = Web3(Web3.HTTPProvider(f"http://127.0.0.1:{port}", request_kwargs={"timeout": 3.0}))
     if w3.eth.chain_id != LOCAL_CHAIN_ID:
         raise RuntimeError("Local API checks require Hardhat chain ID 31337")
     accounts = w3.eth.accounts[:6]

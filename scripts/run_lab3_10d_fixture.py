@@ -24,26 +24,27 @@ from scripts.seed_demo import make_demo_png
 
 ROOT = Path(__file__).resolve().parents[1]
 STAND = ROOT / "runtime" / "frontend" / "lab3-10d"
-RPC = "http://127.0.0.1:8556"
+RPC_PORT = 8556
 
 
 def serve(port: int, deployment: str, manifest: Path, database: str, auth_secret: str) -> None:
     stand = manifest.parent
     acceptance = port >= 8115
+    rpc_port = 8557 if acceptance else RPC_PORT
     degraded = port in (8112, 8114)
     os.environ.update(
         DATABASE_URL=make_conninfo(database, port=1, connect_timeout=1) if port == 8116 else database,
         API_AUTH_SECRET=auth_secret,
         API_NETWORK="localhost",
         EXPECTED_CHAIN_ID="31337",
-        ETHEREUM_RPC_URL="http://127.0.0.1:8557" if acceptance else RPC,
+        ETHEREUM_RPC_URL=f"http://127.0.0.1:{rpc_port}",
         IPFS_API_URL=f"http://127.0.0.1:{1 if port == 8117 else 5013 if acceptance else 5012}/api/v0",
         DEPLOYMENT_ID=deployment,
         DEPLOYMENT_MANIFEST_PATH=str(manifest),
         COLD_STORAGE_DIR=str(stand / "cold"),
         FILE_KEYS_DIR=str(stand / "keys"),
         ORACLE_ARTIFACTS_DIR=str(stand / "oracle"),
-        ORACLE_PRIVATE_KEY=_local_hardhat_keys()[3],
+        ORACLE_PRIVATE_KEY=_local_hardhat_keys(rpc_port)[3],
         ML_ARTIFACTS_DIR=str(stand / "unavailable-model" if degraded else ROOT / "ml" / "artifacts"),
         API_WORKERS="1",
         API_CORS_ORIGINS=f"http://127.0.0.1:{port - 2930}",
@@ -54,9 +55,9 @@ def serve(port: int, deployment: str, manifest: Path, database: str, auth_secret
 
 
 def seed(port: int, deployment: str, manifest: Path, database: str) -> None:
-    owner_key = _local_hardhat_keys()[4]
+    owner_key = _local_hardhat_keys(RPC_PORT)[4]
     owner = Account.from_key(owner_key).address
-    chain = load_deployment(manifest, ROOT, rpc_url=RPC, load_env_signers=False, signer_keys={owner.lower(): owner_key})
+    chain = load_deployment(manifest, ROOT, rpc_url=f"http://127.0.0.1:{RPC_PORT}", load_env_signers=False, signer_keys={owner.lower(): owner_key})
     api_url = f"http://127.0.0.1:{port}"
     with httpx.Client(base_url=api_url, timeout=20) as client:
         health = client.get("/api/health").json()
@@ -92,7 +93,7 @@ def map_image(database: str, deployment: str, registry: str, image_id: int) -> N
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["serve", "seed", "map", "rescan", "checkpoint"])
+    parser.add_argument("action", choices=["ready", "serve", "seed", "map", "rescan", "checkpoint"])
     parser.add_argument("--port", type=int, choices=range(8111, 8118), default=8113)
     parser.add_argument("--image", type=int)
     args = parser.parse_args()
@@ -100,12 +101,37 @@ def main() -> None:
     deployment = os.environ.get(f"LAB3_{stage.upper()}_DEPLOYMENT", f"localhost-frontend-lab3-{stage}")
     if not re.fullmatch(rf"localhost-frontend-lab3-{stage}(?:-[a-z0-9]+)?", deployment):
         parser.error("Select an isolated frontend deployment ID")
-    manifest = STAND.with_name(f"lab3-{stage}") / "local-deployment.json"
+    if args.action == "ready":
+        if stage != "10r":
+            parser.error("Readiness profiles require a LAB3-10R port")
+        response = httpx.get(f"http://127.0.0.1:{args.port}/api/health", timeout=6, trust_env=False)
+        health = response.json()
+        code, status, down = {
+            8115: (200, "healthy", None),
+            8116: (503, "unavailable", "postgresql"),
+            8117: (200, "degraded", "ipfs"),
+        }[args.port]
+        if (response.status_code, health["status"], health["deployment_id"], health["chain_id"]) != (
+            code, status, deployment, 31337
+        ):
+            parser.error("Unexpected health response or deployment")
+        for name in ("api", "postgresql", "ipfs", "ethereum_rpc", "ml_model", "oracle"):
+            if health["components"][name]["status"] != ("unavailable" if name == down else "healthy"):
+                parser.error(f"Unexpected {name} state")
+        print(f"{args.port} HTTP {code} {status}")
+        return
+
+    stand = STAND.with_name(f"lab3-{stage}")
+    config: dict[str, str] = {}
+    if stage == "10r" and os.environ.get("LAB3_10R_DIR"):
+        stand = Path(os.environ["LAB3_10R_DIR"]).resolve()
+        config = {name: os.environ[name] for name in ("TEST_DATABASE_URL", "API_AUTH_SECRET")}
+    else:
+        _load_env_if_present(ROOT / ".env", config)
+    manifest = stand / "local-deployment.json"
     settings = json.loads(manifest.read_text(encoding="utf-8"))
     if settings["chainId"] != 31337:
         parser.error("The fixture requires a local Hardhat deployment manifest")
-    config: dict[str, str] = {}
-    _load_env_if_present(ROOT / ".env", config)
     database = config["TEST_DATABASE_URL"]
     assert_test_database_url(database)
     if args.action == "serve":

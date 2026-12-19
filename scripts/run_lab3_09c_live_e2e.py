@@ -9,21 +9,14 @@ and tears down all spawned processes cleanly.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
-import os
-import secrets
-import shutil
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 import httpx
 from eth_account import Account
-from eth_account.messages import encode_defunct
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -31,136 +24,16 @@ if str(REPO_ROOT) not in sys.path:
 
 from backend.blockchain_client import (
     load_deployment,
-    load_env_file,
     register_image_on_chain,
 )
 from backend.db import get_connection
-from scripts.run_lab3_07_live_suite import _is_hardhat_up, _is_http_up, _npm_cmd, _wait_until
-from scripts.run_lab3_09a_live_check import _configure_local_api_check, _local_hardhat_keys
-from scripts.run_lab3_09b_live_e2e import _kill_tree
+from scripts.run_lab3_09b_live_e2e import _live_api, _wallet_sign_in
 from scripts.seed_demo import make_demo_png
 
 
-
-def _wallet_sign_in(client: httpx.Client, base_url: str, private_key: str) -> tuple[str, str, dict[str, Any]]:
-    acct = Account.from_key(private_key)
-    ndata = client.get(f"{base_url}/api/auth/nonce", params={"address": acct.address}).json()
-    signed = Account.sign_message(encode_defunct(text=ndata["message"]), private_key=private_key)
-    sig_hex = "0x" + signed.signature.hex().removeprefix("0x")
-    ver = client.post(
-        f"{base_url}/api/auth/verify",
-        json={"address": acct.address, "signature": sig_hex, "nonce": ndata["nonce"]},
-    )
-    ver.raise_for_status()
-    vdata = ver.json()
-    return acct.address, str(vdata["access_token"]), vdata
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run LAB3-09C 17-step live HTTP E2E verification.")
-    parser.add_argument("--port", type=int, default=8000, help="Local port for Uvicorn API server.")
-    parser.add_argument(
-        "--allow-existing-services",
-        action="store_true",
-        help="Reuse already-running local Hardhat (8545) / IPFS (5001).",
-    )
-    args = parser.parse_args()
-
-    load_env_file(REPO_ROOT / "runtime" / "pg_local.env")
-    load_env_file(REPO_ROOT / ".env")
-
-    base_url = f"http://127.0.0.1:{args.port}"
-    e2e_root = REPO_ROOT / "runtime" / "api" / f"lab3_09c_e2e_{secrets.token_hex(4)}"
-    cold_dir = e2e_root / "cold"
-    keys_dir = e2e_root / "keys"
-    oracle_dir = e2e_root / "oracle"
-    for d in (cold_dir, keys_dir, oracle_dir):
-        d.mkdir(parents=True, exist_ok=True)
-
-    uvicorn_log_path = REPO_ROOT / "runtime" / "api" / "uvicorn_lab3_09c_e2e.log"
-    uvicorn_log_path.parent.mkdir(parents=True, exist_ok=True)
-
-    ipfs_up = _is_http_up("http://127.0.0.1:5001/api/v0/version", post=True)
-    hh_up = _is_hardhat_up("http://127.0.0.1:8545")
-    if (ipfs_up or hh_up) and not args.allow_existing_services:
-        raise RuntimeError(
-            "Local IPFS (5001) or Hardhat (8545) is already running; pass --allow-existing-services to reuse."
-        )
-
-    env = os.environ.copy()
-    manifest = e2e_root / "local-deployment.json"
-    db_url = _configure_local_api_check(env, manifest)
-    env["API_HOST"] = "127.0.0.1"
-    env["API_PORT"] = str(args.port)
-    env["API_WORKERS"] = "1"
-    env["API_NETWORK"] = "localhost"
-    env["COLD_STORAGE_DIR"] = str(cold_dir.resolve())
-    env["FILE_KEYS_DIR"] = str(keys_dir.resolve())
-    env["ORACLE_ARTIFACTS_DIR"] = str(oracle_dir.resolve())
-    env["API_AUTH_SECRET"] = f"LiveE2E09C_Secret_{secrets.token_hex(24)}"
-
-    ipfs_proc: subprocess.Popen[Any] | None = None
-    hh_proc: subprocess.Popen[Any] | None = None
-    api_proc: subprocess.Popen[Any] | None = None
-    uvicorn_log_fh = None
-
-    try:
-        if not ipfs_up:
-            kubo_bin = (REPO_ROOT / "runtime" / "tools" / "kubo" / ("ipfs.exe" if os.name == "nt" else "ipfs")).resolve()
-            ipfs_proc = subprocess.Popen(
-                [str(kubo_bin), "daemon"],
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            _wait_until(lambda: _is_http_up("http://127.0.0.1:5001/api/v0/version", post=True), "IPFS Kubo", 45)
-
-        if not hh_up:
-            hh_proc = subprocess.Popen(
-                _npm_cmd(["--prefix", "contracts", "run", "node"]),
-                cwd=str(REPO_ROOT),
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            _wait_until(lambda: _is_hardhat_up("http://127.0.0.1:8545"), "Hardhat Network", 45)
-
-        _, admin_key, _, oracle_key, owner_key, buyer_key = _local_hardhat_keys()
-        env["ORACLE_PRIVATE_KEY"] = oracle_key
-
-        print("=== deploy:local ===")
-        subprocess.run(
-            _npm_cmd(["--prefix", "contracts", "run", "deploy:local"]),
-            cwd=str(REPO_ROOT),
-            env=env,
-            check=True,
-        )
-
-        deployment_id = f"localhost-e2e09c-{secrets.token_hex(4)}"
-        env["DEPLOYMENT_ID"] = deployment_id
-
-        uvicorn_log_fh = open(uvicorn_log_path, "wb")
-        api_proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "backend.api.app:create_app",
-                "--factory",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(args.port),
-                "--workers",
-                "1",
-            ],
-            cwd=str(REPO_ROOT),
-            env=env,
-            stdout=uvicorn_log_fh,
-            stderr=uvicorn_log_fh,
-        )
-        _wait_until(lambda: _is_http_up(f"{base_url}/openapi.json"), "FastAPI Uvicorn", 30)
-
+    with _live_api("09c", 17) as (base_url, manifest, deployment_id, db_url, keys):
+        _, admin_key, _, _, owner_key, buyer_key = keys
         owner_addr_cs = Account.from_key(owner_key).address
         ext_ctx = load_deployment(
             manifest,
@@ -439,16 +312,6 @@ def main() -> int:
         print(json.dumps(evidence, indent=2))
         print(f"Saved sanitized evidence to {out_path}")
         return 0
-    finally:
-        _kill_tree(api_proc)
-        if uvicorn_log_fh is not None:
-            try:
-                uvicorn_log_fh.close()
-            except Exception:
-                pass
-        _kill_tree(hh_proc)
-        _kill_tree(ipfs_proc)
-        shutil.rmtree(e2e_root, ignore_errors=True)
 
 
 if __name__ == "__main__":
