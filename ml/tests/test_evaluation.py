@@ -35,7 +35,6 @@ from ml.config import (
 from ml.evaluate import (
     assign_train_popularity_segments,
     compute_day_block_bootstrap_ci,
-    compute_lgbm_shap_analysis,
     generate_shared_bootstrap_indices,
     run_evaluation_pipeline,
 )

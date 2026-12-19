@@ -171,9 +171,7 @@ class AuthMeResponse(BaseModel):
     session_expires_at: datetime
 
 
-# ---------------------------------------------------------------------------
-# LAB3-09B: Images, Non-Custodial Upload (prepare/confirm), Integrity
-# ---------------------------------------------------------------------------
+# Images, non-custodial uploads and integrity
 
 
 class SaleTermsResponse(BaseModel):
@@ -279,9 +277,7 @@ class VerifyIntegrityResponse(BaseModel):
     checked_at: datetime
 
 
-# ---------------------------------------------------------------------------
-# LAB3-09C: ML & SHAP (OPT-4), Cache Telemetry/Planner/Simulation, Oracle & Audit
-# ---------------------------------------------------------------------------
+# Forecasts, SHAP, cache, oracle and audit
 
 
 class ModelComparisonItem(BaseModel):
@@ -606,9 +602,7 @@ class VerifyAuditReportResponse(BaseModel):
     checked_at: datetime
 
 
-# ---------------------------------------------------------------------------
-# LAB3-09D: Notifications (OPT-5)
-# ---------------------------------------------------------------------------
+# Notifications
 
 
 class NotificationResponse(BaseModel):

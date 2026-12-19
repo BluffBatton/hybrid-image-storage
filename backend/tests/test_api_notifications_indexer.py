@@ -53,9 +53,6 @@ DEP_B = "lab3-09d-test-dep-b"
 HUGE_WEI = 10**30 + 12345  # far above 2**53: must survive as an exact decimal string
 
 
-# ---------------------------------------------------------------------------
-# Fixtures and fakes
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
@@ -335,9 +332,6 @@ def _all_ten_event_logs(w: SimpleNamespace, block: int = 3) -> list[dict[str, An
     return logs
 
 
-# ---------------------------------------------------------------------------
-# Event Indexer
-# ---------------------------------------------------------------------------
 
 
 def test_indexer_decodes_all_events_resolves_recipients_and_serializes_uint256(clean_db: str, tmp_path: Path) -> None:
@@ -570,9 +564,6 @@ def test_concurrent_indexers_neither_lose_nor_duplicate_events(clean_db: str, tm
     assert {_checkpoint(clean_db, n) for n in ADDRS} == {5}
 
 
-# ---------------------------------------------------------------------------
-# Notifications API
-# ---------------------------------------------------------------------------
 
 
 def _sign_in(client: TestClient, account: Any) -> dict[str, str]:

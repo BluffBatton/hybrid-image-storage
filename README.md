@@ -80,7 +80,7 @@ python3 -m venv .venv
 - Вхідні ознаки: `lag1`, `lag2`, `lag7`, `mean7`, `weekday`; ціль: `target_count`.
 - Хронологічний поділ за спільними датами: 7 діб WARMUP, 49 TRAIN, 14 VALIDATION, 14 TEST.
 - Основний аналіз виконано на TRAIN. MAE базового прогнозу на VALIDATION: 0,8305.
-- Якість на TEST та ефективність кешування ще не оцінювалися.
+- [Оцінка на TEST](docs/lab3/ml-results.md) і [результати кешування](docs/lab4/nfr-results.md) наведені окремо.
 
 CSV у комплекті збігаються за SHA-256 з файлами, використаними у наданих результатах аналізу.
 `analysis_output/analysis_summary.json` зберігає версії середовища початкового аналізу;
@@ -265,19 +265,19 @@ Vite запускає `Hybrid Storage` за адресою [http://127.0.0.1:517
 
 Потрібні Docker Engine з Compose v2.30+ (на Windows — Docker Desktop із Linux containers), Python 3.14 для підготовки конфігурації та ML-пакета, приблизно 5 ГБ вільного місця й доступ до реєстрів образів і залежностей під час першої збірки. Пакети Python і Node.js встановлюються всередині образів. Для ручної перевірки гаманця потрібен окремий профіль браузера з MetaMask.
 
-1. Клонуйте репозиторій і перейдіть на гілку `feature/lab3-ml`.
+1. Відкрийте корінь потрібної версії проєкту.
 2. Завантажте `lab3-ml-lgbm-11-v1.zip` з [версіонованого GitHub Release](https://github.com/BluffBatton/hybrid-image-storage/releases/tag/lab3-ml-lgbm-11-v1). Чистий клон не містить комплекту. Очікуваний SHA-256 — `a3702492554f0ae32a54369fba4d19dad11883772858945d002c976fcb437b1a`. Команда нижче перевіряє архів за [індексом пакета](ml/frozen_package.json), а потім перевіряє кожен файл перед розпакуванням. Якщо каталог `ml/artifacts/` уже існує, використайте `python -B -m scripts.lab3_artifacts verify-files ml/artifacts` або вкажіть новий шлях через `--directory` і `LAB3_ML_ARTIFACTS`.
 3. Згенеруйте окремий локальний файл конфігурації. Збережіть його для повторного запуску з тими самими томами PostgreSQL.
 
 ```sh
-git clone --single-branch --branch feature/lab3-ml https://github.com/BluffBatton/hybrid-image-storage.git
-cd hybrid-image-storage
-mkdir runtime
+mkdir -p runtime
 curl -fL -o runtime/lab3-ml-lgbm-11-v1.zip https://github.com/BluffBatton/hybrid-image-storage/releases/download/lab3-ml-lgbm-11-v1/lab3-ml-lgbm-11-v1.zip
 python -B -m scripts.lab3_artifacts unpack runtime/lab3-ml-lgbm-11-v1.zip
 python -B -m scripts.setup_lab3 --env-file .env.lab3-compose
 docker compose --env-file .env.lab3-compose up --build
 ```
+
+Для окремого стенда додайте до команди налаштування `--slot N` (1–254) і вкажіть новий env-файл. Використовуйте цей файл у всіх командах Compose. Слот задає назву проєкту й п’ять портів. Підмережа LAB3_SUBNET застосовується лише через додатковий мережевий файл Compose.
 
 Для фонового запуску додайте `-d --wait`. `docker compose --env-file .env.lab3-compose ps -a` має показати п’ять healthy сервісів і два одноразові процеси з кодом 0. `deploy` готує перевірений публічний маніфест контрактів. Після перевірки PostgreSQL, Kubo, Hardhat і заморожених артефактів запускається FastAPI з одним воркером. У ньому працюють RAMCache, Event Indexer та OracleService. `seed` проходить звичайний upload/confirm, створює один синтетичний приклад і публікує його аудит для реєстрації SHA-256 `lgbm_11`. Для окремої браузерної перевірки створіть інший Compose-проєкт з опцією `setup_lab3 --empty`.
 

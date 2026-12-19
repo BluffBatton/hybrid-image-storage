@@ -1,7 +1,7 @@
 # Сервіс-оракул (`oracle/`)
 
 > **Поточний стан:**
-> - **Реалізовано й укріплено реальний ML-оракул ЛР №3** (`oracle/reports.py`, `oracle/preparation.py`, `oracle/service.py`, `oracle/tests/test_oracle_service.py` — `14` тестів, та відтворюваний скрипт `scripts/run_lab3_07_live_suite.py`), що поєднує верифіковану заморожену модель LightGBM `lgbm_11`, PostgreSQL `18.7`, IPFS Kubo `0.43.1` та існуючий контракт `CacheAuditRegistry` на локальній Hardhat Network (`chainId=31337`) без змін Solidity.
+> - Локальний ML-оракул поєднує заморожену модель `lgbm_11`, PostgreSQL, IPFS і CacheAuditRegistry у Hardhat (chain ID 31337). Відтворювана перевірка — `scripts/run_lab3_07_live_suite.py`.
 > - **Збережено без змін** заглушку ЛР №2 (`oracle/mock_oracle.py`) та всі 8 її тестів (`oracle/tests/test_mock_oracle.py`).
 > - Оракул інтегровано з FastAPI, Cache Planner, Event Indexer і фронтендом. Повний стенд запускається через [Docker Compose](../README.md#запуск-лр-3-у-docker-compose). Нативні CLI-команди нижче призначені для окремої перевірки оракула і відтворення ЛР №2.
 
@@ -11,7 +11,7 @@
 - `oracle/reports.py` — канонічна серіалізація JSON v2.0 (`allow_nan=False`, `sort_keys=True`, UTF-8, LF), пряме кодування 32-байтного SHA-256 моделі у `bytes32` (`model_sha256_to_bytes32`), масштабування `Decimal` (`ROUND_HALF_UP`, `×100` → `uint32`), валідація безпечного `deployment_id`, незмінний запис локальних артефактів (`write_immutable_artifacts`) та 11-польна перевірка позаланцюгового звіту проти `CacheAuditRegistry.getAudit(auditId)` (`verify_offchain_report_against_audit`).
 - `oracle/preparation.py` — завантаження замороженої `lgbm_11` строго через `ml/persistence.py` (перевірка SHA-256 до десеріалізації + `EXPECTED_PRODUCTION_MODEL_SHA256`), чітке розділення режимів `live_runtime` (PostgreSQL `access_log` із метаданими cold-start) та `synthetic_demo` (незмінний `data/processed/daily_features.csv`, обмежений за замовчуванням діапазоном `VAL_SELECT` `2026-10-05..2026-10-11` без доступу до `TEST` і без `target_count`), збереження прогнозу в `ml_forecasts` та ідемпотентна постановка в `oracle_jobs`.
 - `oracle/service.py` — request-driven воркер `OracleService` (один воркер на розгортання з lease-fencing, local-only guard `chainId == 31337`, ключ `ORACLE_PRIVATE_KEY` виключно з env, локальний EIP-1559 підпис із перевіркою відновленого підписанта/`keccak256`/`nonce`/`chainId`/`to`, `COMMIT` підписаних байтів у PostgreSQL **до** `send_raw_transaction`, обмежений exponential backoff retry, pre-broadcast/post-restart reconciliation через `getAuditId(reportHash)` / receipt / mempool навіть при `attempts == max_attempts`, окреме розрізнення `blocked_paused` і `failed_permanent`) + відтворюваний CLI `python -m oracle.service`.
-- `oracle/tests/test_oracle_service.py` — 8 комплексних тестів (модульні, захист від підміни моделі/звіту, local-only guard, fault-injection проти реального PostgreSQL 18.7 та живий E2E проти PostgreSQL + Kubo + Hardhat з перевіркою ідемпотентності).
+- `oracle/tests/test_oracle_service.py` — 16 тестів (модульні, захист від підміни моделі/звіту, local-only guard, fault-injection проти реального PostgreSQL 18.7 та живий E2E проти PostgreSQL + Kubo + Hardhat з перевіркою ідемпотентності).
 
 ### Заглушка оракула (ЛР №2, збережено без змін)
 - `oracle/mock_oracle.py` — детермінована заглушка `mock-v1.0` для сценаріїв ЛР №2 (`scripts/run_demo.py`).

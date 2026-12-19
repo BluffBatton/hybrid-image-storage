@@ -216,9 +216,7 @@ class ImageApiError(RuntimeError):
         self.status_code = status_code
 
 
-# ---------------------------------------------------------------------------
 # Scope-isolated path helpers (strict containment inside deployment scope)
-# ---------------------------------------------------------------------------
 
 
 def get_scoped_cold_dir(config: ApiConfig) -> Path:
@@ -349,9 +347,6 @@ def _cleanup_staging_key_after_commit(staging_path: Path, final_path: Path) -> N
         LOGGER.warning("Deferred cleanup of redundant staging key after confirmed commit")
 
 
-# ---------------------------------------------------------------------------
-# Upload validation helpers (bounded read + Pillow verification)
-# ---------------------------------------------------------------------------
 
 
 def _read_upload_bounded(upload_file: UploadFile, *, max_bytes: int | None = None) -> bytes:
@@ -492,9 +487,7 @@ def _sanitize_title(raw_title: str | None, filename: str | None) -> str:
     return candidate
 
 
-# ---------------------------------------------------------------------------
 # Catalog & On-chain metadata enrichment (fail-closed, never trusts DB for on-chain truth)
-# ---------------------------------------------------------------------------
 
 
 def _validate_image_id(image_id: int) -> None:
@@ -620,9 +613,7 @@ def build_image_metadata_response(
     )
 
 
-# ---------------------------------------------------------------------------
 # Non-custodial upload prepare, confirm, and safe expired-upload recovery
-# ---------------------------------------------------------------------------
 
 
 def prepare_upload_service(
@@ -1177,9 +1168,7 @@ def reconcile_expired_pending_uploads(
     return stats
 
 
-# ---------------------------------------------------------------------------
 # Fail-closed download & server-side reference integrity check
-# ---------------------------------------------------------------------------
 
 
 def _retrieve_verified_image_for_user(
@@ -1307,9 +1296,7 @@ def _retrieve_verified_image_for_user(
     return image_row, result
 
 
-# ---------------------------------------------------------------------------
 # FastAPI Router factory (keeps dependencies cleanly wired without circular imports)
-# ---------------------------------------------------------------------------
 
 
 def build_images_router(

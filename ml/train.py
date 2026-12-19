@@ -333,10 +333,6 @@ def build_lightgbm(
     )
 
 
-def _format_warnings(caught: list[warnings.WarningMessage]) -> list[str]:
-    return [f"{w.category.__name__}: {w.message}" for w in caught]
-
-
 def _selection_sort_key(entry: dict[str, Any]) -> tuple[float, float, float, float, str]:
     """Deterministic ranking key matching ``TIE_BREAKING_RULE``."""
     metrics = entry["val_select_metrics"]
@@ -435,7 +431,7 @@ def _fit_and_eval_config(
                 raw_pred = model.predict(X_val)
             else:
                 raise ValueError(f"Unknown model_id: {model_id!r}")
-            caught_warnings = _format_warnings(w_list)
+            caught_warnings = [f"{w.category.__name__}: {w.message}" for w in w_list]
 
         train_time_sec = time.perf_counter() - t0
         preds = postprocess_predictions(raw_pred)
@@ -675,7 +671,6 @@ def run_training_pipeline(
             "warnings": entry["warnings"],
         }
 
-    # 5. Write tuning_results.csv, model_selection.json, and model_manifest.json.
     _write_tuning_csv(artifacts_dir / TUNING_RESULTS_FILENAME, all_tuning_entries)
 
     environment = {

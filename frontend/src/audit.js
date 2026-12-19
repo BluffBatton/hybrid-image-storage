@@ -2,8 +2,8 @@ import { Contract } from 'ethers';
 import { checkReadNetwork, readProvider, txHashPattern } from './image-contracts.js';
 import { sha256, verifyHashes } from './integrity.js';
 
-export const auditPageSize = 8;
-export const eventWindow = 512;
+const auditPageSize = 8;
+const eventWindow = 512;
 
 export function modelVersionLabel(value) {
   if (!txHashPattern.test(value)) return 'Unknown model version';

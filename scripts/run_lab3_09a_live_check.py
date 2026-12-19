@@ -98,13 +98,11 @@ def _probe_live_api(base_url: str, *, buyer_key: str, oracle_key: str) -> dict[s
     oracle_acct = Account.from_key(oracle_key)
 
     with httpx.Client(base_url=base_url, timeout=10.0) as client:
-        # 1. GET /api/health
         health_resp = client.get("/api/health")
         assert health_resp.status_code == 200, f"/api/health failed: {health_resp.status_code} {health_resp.text}"
         health_body = health_resp.json()
         assert health_body["status"] == "healthy", f"Expected healthy, got: {health_body}"
 
-        # 2. GET /docs & GET /openapi.json
         docs_resp = client.get("/docs")
         assert docs_resp.status_code == 200 and "swagger-ui" in docs_resp.text.lower()
         openapi_resp = client.get("/openapi.json")

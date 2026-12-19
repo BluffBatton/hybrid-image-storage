@@ -6,7 +6,6 @@ import json
 import os
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -26,7 +25,6 @@ from backend.cache import (
     CacheKey,
     CachePlannerError,
     CandidateScore,
-    InvalidReservationError,
     RAMCache,
     SimulatorProvenanceError,
     SizeMismatchError,
@@ -70,7 +68,6 @@ from backend.ipfs_client import (
 )
 from ml.config import REPO_ROOT
 from oracle.preparation import (
-    EXPECTED_PRODUCTION_MODEL_SHA256,
     load_verified_oracle_forecaster,
 )
 from oracle.reports import verify_offchain_report_against_audit
@@ -125,20 +122,16 @@ def _key(img_id: int, *, chain_id: int = LOCAL_CHAIN_ID, dep: str = DEP_CACHE, r
     return CacheKey(chain_id=chain_id, deployment_id=dep, registry_address=reg, image_id=img_id)
 
 
-# ---------------------------------------------------------------------------
 # 1. RAMCache Unit Tests (LRU, eviction, oversize, replacement, scope, reservations)
-# ---------------------------------------------------------------------------
 
 
 def test_ram_cache_lru_order_multi_eviction_oversize_replace_and_scope_isolation() -> None:
     cache = RAMCache(capacity_bytes=1000)
 
     k1, k2, k3, k4 = _key(1), _key(2), _key(3), _key(4)
-    # Miss on empty cache
     assert cache.get(k1) is None
     assert cache.stats().misses == 1
 
-    # Put 3 items totaling 900 B (fits inside 1000 B)
     assert cache.put(k1, b"a" * 300) is True
     assert cache.put(k2, b"b" * 300) is True
     assert cache.put(k3, b"c" * 300) is True
@@ -161,7 +154,6 @@ def test_ram_cache_lru_order_multi_eviction_oversize_replace_and_scope_isolation
     assert cache.stats().used_bytes == 950
     assert cache.stats().evictions == 2
 
-    # Replace existing k1 (300 -> 350 B): accounts for delta (+50 B) without double-counting!
     assert cache.put(k1, b"A" * 350) is True
     assert cache.stats().used_bytes == 1000
     assert cache.get(k1) == b"A" * 350
@@ -204,9 +196,7 @@ def test_ram_cache_reservation_commit_cancel_and_size_mismatch_no_double_account
     assert cache.get(k2) == b"2" * 600
 
 
-# ---------------------------------------------------------------------------
 # 2. Fail-Closed Safe Retrieval Tests (RAM -> IPFS -> Cold, denied on cache hit, tamper)
-# ---------------------------------------------------------------------------
 
 
 def test_retrieve_image_with_cache_fail_closed_access_and_integrity_on_cache_hit(tmp_path: Path) -> None:
@@ -322,9 +312,7 @@ def test_retrieve_image_with_cache_fail_closed_access_and_integrity_on_cache_hit
     assert r3.source == "cold_storage" and r3.plaintext == png and cache.contains(key) is True
 
 
-# ---------------------------------------------------------------------------
 # 3. Cache Planner Ranking, Budget, Fallback, PostgreSQL & Mode Isolation Tests
-# ---------------------------------------------------------------------------
 
 
 def test_planner_density_ranking_tiebreak_zero_demand_and_nfr03_budget() -> None:
@@ -626,9 +614,7 @@ def test_planner_postgresql_persistence_repeat_prefetch_mode_isolation_and_lru_f
     assert cache.get(_key(1)) == enc1
 
 
-# ---------------------------------------------------------------------------
 # 4. Strategy Simulator Reproducibility & No-Future-Leakage Tests
-# ---------------------------------------------------------------------------
 
 
 def test_simulator_reproducible_and_strictly_no_future_leakage(tmp_path: Path) -> None:
@@ -682,9 +668,7 @@ def test_simulator_reproducible_and_strictly_no_future_leakage(tmp_path: Path) -
     assert m_small_day1.prefetch_bytes == m_huge_day1.prefetch_bytes == 2000
 
 
-# ---------------------------------------------------------------------------
 # 5. Live End-to-End Integration Test (PostgreSQL 18.7 + IPFS Kubo + Hardhat)
-# ---------------------------------------------------------------------------
 
 
 def _live_services_available(ipfs_url: str) -> tuple[bool, str]:
@@ -873,9 +857,7 @@ def test_integration_prefetch_first_user_cache_hit_denied_access_and_oracle_cach
     assert ver["verified"] is True
 
 
-# ---------------------------------------------------------------------------
 # 6. LAB3-08R Hardening Regression Tests (Findings 1, 2, 3, 5, 6)
-# ---------------------------------------------------------------------------
 
 
 def test_regression_prefetch_mandatory_crypto_verification_and_sibling_cold_isolation(

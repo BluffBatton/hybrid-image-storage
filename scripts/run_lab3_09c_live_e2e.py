@@ -92,7 +92,6 @@ def main() -> int:
                         (deployment_id, reg_addr_lower, image_id),
                     )
 
-            # Step 1: Regular user sign-in (buyer #5)
             buyer_addr, buyer_tok, buyer_v = _wallet_sign_in(client, base_url, buyer_key)
             buyer_hdr = {"Authorization": f"Bearer {buyer_tok}"}
             assert buyer_v["is_operator"] is False
@@ -115,13 +114,11 @@ def main() -> int:
             op_hdr = {"Authorization": f"Bearer {op_tok}"}
             assert op_v["is_operator"] is True
 
-            # Step 4: GET /api/ml/models (real 4-model comparison)
             models_resp = client.get(f"{base_url}/api/ml/models")
             assert models_resp.status_code == 200
             mdata = models_resp.json()
             assert len(mdata["models"]) == 4 and mdata["selected_config_id"] == "lgbm_11"
 
-            # Step 5: POST /api/ml/predict for registered image #1
             pred_resp = client.post(
                 f"{base_url}/api/ml/predict",
                 headers=op_hdr,
@@ -131,7 +128,6 @@ def main() -> int:
             pred_data = pred_resp.json()
             forecast_id = pred_data["forecast_id"]
 
-            # Step 6: GET /api/ml/predictions/{image_id} -> SHAP + 80% interval
             pred_det = client.get(f"{base_url}/api/ml/predictions/{image_id}", params={"mode": "synthetic_demo"}).json()
             assert pred_det["forecast_id"] == forecast_id
             assert len(pred_det["shap_contributions"]) == 5 and pred_det["shap_additivity_error"] < 1e-5
@@ -152,11 +148,9 @@ def main() -> int:
             assert plan_data["items"][0]["forecast_id"] == forecast_id
             assert plan_data["items"][0]["in_ram_cache_after"] is True
 
-            # Step 8: Verify actual RAM cache residency via GET /api/images/{image_id}
             img_det = client.get(f"{base_url}/api/images/{image_id}", headers=owner_hdr).json()
             assert img_det["in_ram_cache"] is True
 
-            # Step 9: Authorized download served directly from RAM cache (X-Storage-Source: ram_cache)!
             dl_hit = client.get(f"{base_url}/api/images/{image_id}/content", headers=owner_hdr)
             assert dl_hit.status_code == 200
             assert dl_hit.headers["x-storage-source"] == "ram_cache"
@@ -167,7 +161,6 @@ def main() -> int:
             dl_deny = client.get(f"{base_url}/api/images/{image_id}/content", headers=buyer_hdr)
             assert dl_deny.status_code == 403 and dl_deny.json()["code"] == "access_denied"
 
-            # Step 11 & 12: Publish saved forecast_id to real CacheAuditRegistry via POST /api/oracle/publish
             pub_resp = client.post(
                 f"{base_url}/api/oracle/publish",
                 headers=op_hdr,
@@ -185,13 +178,11 @@ def main() -> int:
             audit_id = pub_data["job"]["audit_id"]
             assert int(audit_id) >= 1
 
-            # Step 13: Fetch confirmed AuditRecord + verified IPFS report via GET /api/audit/reports/{audit_id}
             aud_resp = client.get(f"{base_url}/api/audit/reports/{audit_id}")
             assert aud_resp.status_code == 200, aud_resp.text
             aud_data = aud_resp.json()
             assert aud_data["verified"] is True and aud_data["audit"]["is_model_registered"] is True
 
-            # Step 14: Independent integrity check via POST /api/audit/reports/{audit_id}/verify
             ver_resp = client.post(f"{base_url}/api/audit/reports/{audit_id}/verify")
             assert ver_resp.status_code == 200, ver_resp.text
             ver_data = ver_resp.json()
@@ -213,14 +204,12 @@ def main() -> int:
             jobs_list = client.get(f"{base_url}/api/oracle/jobs", headers=op_hdr).json()
             assert jobs_list["total_returned"] == 1 and jobs_list["items"][0]["status"] == "confirmed"
 
-            # Step 16: Live operational telemetry via GET /api/cache/analytics
             analytics = client.get(f"{base_url}/api/cache/analytics").json()
             assert analytics["ram_cache"]["hits"] >= 1
             assert analytics["delivery_sources"]["ram_cache"]["requests"] == 1
             assert analytics["denied_user_requests"] == 1
             assert analytics["prefetch_requests"] == 1
 
-            # Step 17: Verified offline simulation via GET /api/cache/simulation (JSON + CSV)
             sim_json = client.get(f"{base_url}/api/cache/simulation").json()
             sim_csv = client.get(f"{base_url}/api/cache/simulation", params={"format": "csv"})
             assert sim_csv.status_code == 200 and "lightgbm" in sim_csv.text

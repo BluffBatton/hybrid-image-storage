@@ -243,7 +243,6 @@ def test_baseline_equals_lag1_and_feature_contract() -> None:
 
 
 def test_approved_grid_sizes() -> None:
-    """Verify the approved 26-configuration starter grid counts."""
     assert len(POISSON_GRID) == 6
     assert len(RANDOM_FOREST_GRID) == 8
     assert len(LIGHTGBM_GRID) == 12
@@ -341,7 +340,6 @@ def test_reproducibility_persistence_reload_and_manifest_hashes(tmp_path: Path) 
     assert manifest1["selected_model_id"] == manifest2["selected_model_id"]
     assert manifest1["best_overall_method"] == manifest2["best_overall_method"]
 
-    # Check tuning CSV has exact row count for the mini grid (2 + 2 + 2 = 6).
     tuning_df = pd.read_csv(art1 / TUNING_RESULTS_FILENAME)
     assert len(tuning_df) == 6
     assert (tuning_df["status"] == "ok").all()

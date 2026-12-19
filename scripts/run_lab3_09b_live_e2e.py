@@ -208,11 +208,9 @@ def main() -> int:
             openapi = client.get(f"{base_url}/openapi.json").json()
             assert client.get(f"{base_url}/docs").status_code == 200
 
-            # Step 1: Owner wallet authentication
             owner_addr, owner_token, owner_verify = _wallet_sign_in(client, base_url, owner_key)
             owner_headers = {"Authorization": f"Bearer {owner_token}"}
 
-            # Step 2 & 3: Upload real PNG via POST /api/images/prepare
             prep_resp = client.post(
                 f"{base_url}/api/images/prepare",
                 headers=owner_headers,
@@ -223,7 +221,6 @@ def main() -> int:
             prep_data = prep_resp.json()
             assert prep_data["original_hash"] == raw_sha256
 
-            # Step 4: Register image on-chain using external local owner wallet
             onchain_image_id, register_tx_hash = register_image_on_chain(
                 ext_ctx,
                 owner=owner_addr,
@@ -231,7 +228,6 @@ def main() -> int:
                 original_hash=bytes.fromhex(prep_data["original_hash"].removeprefix("0x")),
             )
 
-            # Step 5: Confirm registration via POST /api/images/confirm
             conf_resp = client.post(
                 f"{base_url}/api/images/confirm",
                 headers=owner_headers,
@@ -248,7 +244,6 @@ def main() -> int:
             det_pub = client.get(f"{base_url}/api/images/{onchain_image_id}").json()
             assert det_pub["status"] == "Active" and det_pub["sale"] == {"price_wei": str(price_wei), "enabled": True}
 
-            # Step 7: Buyer wallet authentication
             buyer_addr, buyer_token, buyer_verify = _wallet_sign_in(client, base_url, buyer_key)
             buyer_headers = {"Authorization": f"Bearer {buyer_token}"}
 
@@ -256,7 +251,6 @@ def main() -> int:
             dl_before = client.get(f"{base_url}/api/images/{onchain_image_id}/content", headers=buyer_headers)
             assert dl_before.status_code == 403, dl_before.text
 
-            # Step 9: Buyer purchases access via external local wallet tx
             deadline = int(time.time()) + 3600
             buy_tx = buy_access(ext_ctx, buyer=buyer_addr, image_id=onchain_image_id, price_wei=price_wei, deadline=deadline)
 
@@ -278,7 +272,6 @@ def main() -> int:
             assert dl_2.status_code == 200 and dl_2.content == raw_png
             assert dl_2.headers["x-storage-source"] == "ram_cache"
 
-            # Step 13: Owner revokes buyer access on-chain
             revoke_tx = revoke_access(ext_ctx, owner=owner_addr, image_id=onchain_image_id, user=buyer_addr)
 
             # Step 14: Buyer download DENIED AGAIN even though image is resident in RAM cache!

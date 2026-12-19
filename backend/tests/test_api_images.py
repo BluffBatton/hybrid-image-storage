@@ -28,7 +28,6 @@ from web3.exceptions import TransactionNotFound
 import backend.api.images as images_mod
 from backend.api import (
     ApiConfig,
-    ImageApiError,
     confirm_upload_service,
     create_app,
     create_session_token,
@@ -37,7 +36,7 @@ from backend.api import (
     get_staging_keys_dir,
     reconcile_expired_pending_uploads,
 )
-from backend.blockchain_client import BlockchainError, LOCAL_CHAIN_ID, load_env_file
+from backend.blockchain_client import LOCAL_CHAIN_ID, load_env_file
 from backend.crypto_storage import sha256_bytes
 from backend.db import (
     assert_test_database_url,
@@ -59,9 +58,7 @@ DEP_MAIN = "localhost-lab309b-main"
 DEP_OTHER = "localhost-lab309b-other"
 
 
-# ---------------------------------------------------------------------------
 # Helpers: real Pillow images & deterministic in-memory IPFS + EVM harness
-# ---------------------------------------------------------------------------
 
 
 def _make_pillow_image_bytes(fmt: str, *, width: int = 16, height: int = 16, color: tuple[int, int, int] = (30, 120, 210)) -> bytes:
@@ -370,9 +367,7 @@ class _FakeDeploymentCtx:
         self.signer_keys: dict[str, str] = {}
 
 
-# ---------------------------------------------------------------------------
 # Fixtures (isolated PostgreSQL image_storage_test + isolated tmp storage dirs)
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -510,9 +505,7 @@ def _upload_and_confirm_helper(
     return {"prepare": pdata, "confirm": conf.json(), "image_id": image_id, "tx_hash": tx_hash}
 
 
-# ---------------------------------------------------------------------------
 # 1. Prepare Validation: JPEG/PNG/WebP, Unsupported, Spoofed MIME, Corrupted, Size, Pixels
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -578,11 +571,9 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
     truncated_png = valid_png[:24]  # Valid PNG signature, truncated body
 
     with TestClient(app) as client:
-        # 0) Unauthenticated prepare -> 401
         r_unauth = client.post("/api/images/prepare", files={"file": ("a.png", valid_png, "image/png")})
         assert r_unauth.status_code == 401
 
-        # 1) Plain text disguised as image/png (spoofed extension & MIME!) -> 415
         r_txt = client.post(
             "/api/images/prepare",
             headers=headers,
@@ -659,9 +650,7 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
         assert len(ipfs.store) == 0
 
 
-# ---------------------------------------------------------------------------
 # 2. Confirm Security Matrix: Owner, tx.from, tx.to, status=0, CID/Hash, Fake Event, Replay, Concurrency
-# ---------------------------------------------------------------------------
 
 
 def test_confirm_security_rejects_wrong_owner_tx_fields_mismatches_fake_events_and_tx_reuse(
@@ -824,9 +813,7 @@ def test_confirm_security_rejects_wrong_owner_tx_fields_mismatches_fake_events_a
             assert foreign.status_code == 403 and foreign.json()["code"] == "upload_owner_mismatch"
 
 
-# ---------------------------------------------------------------------------
 # 3. Idempotent & Concurrent Confirm, Two-Phase Crash Recovery, TTL Recovery & Safe Cleanup
-# ---------------------------------------------------------------------------
 
 
 def test_concurrent_confirm_crash_recovery_and_ttl_recovery_without_key_loss(
@@ -1050,9 +1037,7 @@ def test_concurrent_confirm_crash_recovery_and_ttl_recovery_without_key_loss(
         assert not staging_e.exists()
 
 
-# ---------------------------------------------------------------------------
 # 4. Catalog, Deployment Isolation, Fail-Closed Download, Cache Hit, Revocation, Cold Fallback, Integrity, RPC Down
-# ---------------------------------------------------------------------------
 
 
 def test_owner_delivery_totals_scope_and_pagination(clean_db, manifest_file, tmp_path, verified_forecaster, monkeypatch):

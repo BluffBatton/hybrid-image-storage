@@ -375,24 +375,20 @@ describe("AccessPayment", function () {
         await connection.networkHelpers.loadFixture(deployFixture);
       const deadline = await futureDeadline(3600);
 
-      // Sale disabled
       await expect(
         asSigner(payment, buyer).buyAccess(imageId, deadline, { value: price }),
       )
         .to.be.revertedWithCustomError(payment, "SaleDisabled")
         .withArgs(imageId);
 
-      // Enable sale
       await asSigner(payment, owner).setSale(imageId, price, true);
 
-      // Underpayment
       await expect(
         asSigner(payment, buyer).buyAccess(imageId, deadline, { value: price - 1n }),
       )
         .to.be.revertedWithCustomError(payment, "WrongPayment")
         .withArgs(price, price - 1n);
 
-      // Overpayment
       await expect(
         asSigner(payment, buyer).buyAccess(imageId, deadline, { value: price + 1n }),
       )
@@ -469,7 +465,6 @@ describe("AccessPayment", function () {
         await connection.networkHelpers.loadFixture(deployWithSaleFixture);
       const deadline = await futureDeadline(3600);
 
-      // Register a second image for owner2
       await asSigner(registry, owner2).registerImage(SAMPLE_CID_2, hash2);
       const imageId2 = 2n;
       const price2 = ethers.parseEther("0.3");
@@ -481,7 +476,6 @@ describe("AccessPayment", function () {
       expect(await payment.balanceOf(owner.address)).to.equal(price);
       expect(await payment.balanceOf(owner2.address)).to.equal(price2);
 
-      // Partial withdrawal by owner
       const partial = ethers.parseEther("0.04");
       const ownerBefore = await ethers.provider.getBalance(owner.address);
       const tx1 = await asSigner(payment, owner).withdraw(partial);
@@ -496,7 +490,6 @@ describe("AccessPayment", function () {
       // owner2 balance is completely unaffected
       expect(await payment.balanceOf(owner2.address)).to.equal(price2);
 
-      // Full remaining withdrawal by owner
       const remaining = price - partial;
       await expect(asSigner(payment, owner).withdraw(remaining))
         .to.emit(payment, "FundsWithdrawn")
@@ -545,7 +538,6 @@ describe("AccessPayment", function () {
       // Honest owner earns balance so contract holds more ETH than attacker's own balance
       await asSigner(payment, buyer).buyAccess(imageId, deadline, { value: price });
 
-      // Deploy attacker contract and let it earn a real balance through normal business flow
       const attacker = await ethers.deployContract("ReentrantAttacker", [
         await registry.getAddress(),
         await payment.getAddress(),

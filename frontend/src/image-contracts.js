@@ -9,7 +9,7 @@ const PURCHASE_SECONDS = 300n;
 const RECEIPT_TIMEOUT_MS = 90_000;
 export const txHashPattern = /^0x[0-9a-f]{64}$/i;
 
-export const localReadProvider = new JsonRpcProvider(
+const localReadProvider = new JsonRpcProvider(
   import.meta.env?.VITE_LOCAL_RPC_URL || 'http://127.0.0.1:8545',
   undefined, { batchMaxCount: 1, cacheTimeout: -1 },
 );

@@ -271,7 +271,6 @@ def main() -> int:
             operations = sum(1 for item in openapi["paths"].values() for m in item if m in {"get", "post", "put", "delete"})
             assert operations == 25, operations
 
-            # Step 1: owner + buyer + operators authenticate (real EIP-191 signatures).
             owner_addr, owner_h, _ = _wallet_sign_in(client, base_url, owner_key)
             buyer_addr, buyer_h, _ = _wallet_sign_in(client, base_url, buyer_key)
             admin_addr, admin_h, admin_v = _wallet_sign_in(client, base_url, admin_key)
@@ -280,7 +279,6 @@ def main() -> int:
             assert client.get(f"{base_url}/api/notifications").status_code == 401
             cp_start = _checkpoints(db_url, deployment_id)
 
-            # Step 2: register one image (prepare -> real wallet tx -> confirm).
             prep = client.post(
                 f"{base_url}/api/images/prepare", headers=owner_h,
                 files={"file": ("e2e09d.png", raw_png, "image/png")}, data={"title": "Lab 3 Notifications Demo"},
@@ -305,7 +303,6 @@ def main() -> int:
             sale_tx = set_sale(ext_ctx, owner_addr, image_id, PRICE_WEI, True)
             buy_tx = buy_access(ext_ctx, buyer_addr, image_id, PRICE_WEI, int(time.time()) + 3600)
 
-            # Step 5: the real AccessPurchased event of the purchase receipt.
             receipt = ext_ctx.w3.eth.get_transaction_receipt(buy_tx)
             purchased_logs = ext_ctx.access_payment.events.AccessPurchased().process_receipt(receipt)
             assert len(purchased_logs) == 1
@@ -320,7 +317,6 @@ def main() -> int:
             assert owner_n["block_number"] == real_block and owner_n["image_id"] == str(image_id)
             assert owner_n["payload"]["args"]["priceWei"] == str(PRICE_WEI) and owner_n["is_read"] is False
 
-            # Step 8: the BUYER receives its own notification for the same event.
             buyer_feed = _wait_for(lambda: (f := _feed(client, base_url, buyer_h)) and _find(f, "AccessPurchased") and f, "buyer AccessPurchased")
             buyer_n = _find(buyer_feed, "AccessPurchased")[0]
             assert buyer_n["tx_hash"] == buy_tx and buyer_n["notification_id"] != owner_n["notification_id"]
@@ -331,7 +327,6 @@ def main() -> int:
             owner_ids = {i["notification_id"] for i in owner_feed["items"]}
             assert buyer_n["notification_id"] not in owner_ids
 
-            # Step 10: exact unread counters.
             owner_unread = owner_feed["unread_count"]
             buyer_unread = buyer_feed["unread_count"]
             assert owner_unread == 1 and buyer_unread == 1, (owner_unread, buyer_unread)

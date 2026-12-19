@@ -492,7 +492,6 @@ def compute_auxiliary_learning_curves(
         sub_df = train_df[train_df["date"].astype(str).isin(allowed_dates)]
         X_sub, y_sub = extract_features_and_target(sub_df)
 
-        # Poisson auxiliary fit
         p_model = build_poisson_pipeline(
             alpha=p_hp["alpha"],
             numeric_transform=p_hp["numeric_transform"],
@@ -503,7 +502,6 @@ def compute_auxiliary_learning_curves(
             float(evaluate_predictions(y_val, p_model.predict(X_val))["mae"])
         )
 
-        # RandomForest auxiliary fit
         rf_model = build_random_forest(
             n_estimators=rf_hp["n_estimators"],
             max_depth=rf_hp["max_depth"],
@@ -844,7 +842,6 @@ def run_evaluation_pipeline(
     )
     learning_curves = compute_auxiliary_learning_curves(train_df, val_select_df, model_manifest)
 
-    # 8. Assemble per-model evaluation summary and model_comparison.csv.
     eval_models: dict[str, Any] = {}
     for model_id in MODEL_ORDER:
         if model_id == "baseline_persistence":
@@ -888,7 +885,6 @@ def run_evaluation_pipeline(
 
     _write_model_comparison_csv(artifacts_dir / MODEL_COMPARISON_FILENAME, eval_models)
 
-    # 9. Generate all 8 mandatory scientific figures (300 DPI PNG).
     figure_paths: list[str] = []
     if generate_plots:
         def figure_path(filename: str) -> Path:
@@ -929,7 +925,6 @@ def run_evaluation_pipeline(
             error_analysis, figure_path("08_error_analysis_by_weekday_date.png")
         )
 
-    # 10. Save evaluation_summary.json (never mutating model_manifest.json).
     evaluation_summary = {
         "schema_version": "1.0",
         "seed": seed,

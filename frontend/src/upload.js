@@ -3,7 +3,7 @@ import { IMAGE_TYPES, imagePath, matchesDeployment, sameAddress, validateUpload 
 import { isWalletRejection } from './wallet.js';
 import { actionButton, copyButton, element, field, modal, submitButton } from './ui.js';
 
-export function uploadKey({ deployment, address }) {
+function uploadKey({ deployment, address }) {
   return `hybrid-storage:upload:${deployment.chainId}:${deployment.id}:${address.toLowerCase()}`;
 }
 

@@ -424,11 +424,9 @@ def build_ml_router(
                 status_code=400,
             )
 
-        # Path A: Ad-hoc 5-feature validation & TreeSHAP explanation (strictly validates anomalies, no fake DB row!)
         if payload.features is not None:
             return _predict_adhoc(forecaster, payload.features)
 
-        # Path B: Persisted image forecast in active deployment scope (strict live_runtime / synthetic_demo isolation)
         assert payload.image_id is not None
         now_utc = datetime.now(timezone.utc)
         target_date = payload.forecast_date or now_utc.date()

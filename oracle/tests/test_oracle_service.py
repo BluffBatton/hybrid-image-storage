@@ -32,7 +32,6 @@ from eth_account import Account
 from web3 import Web3
 
 from backend.blockchain_client import (
-    DeploymentContext,
     LOCAL_CHAIN_ID,
     SEPOLIA_CHAIN_ID,
     get_active_oracle,
@@ -55,7 +54,6 @@ from backend.db import (
     get_oracle_job,
     init_test_schema,
     insert_image,
-    mark_oracle_job_prepared,
     mark_oracle_job_submitted,
     record_access_log,
     truncate_test_tables,
@@ -251,9 +249,7 @@ def _seed_pg_image(
         )
 
 
-# ---------------------------------------------------------------------------
 # 1. Unit & Security Tests (model integrity, JSON, bytes32, scaling, guards)
-# ---------------------------------------------------------------------------
 
 
 def test_verified_model_loading_and_tampered_artifact_rejection(tmp_path: Path, verified_forecaster) -> None:
@@ -425,9 +421,7 @@ def test_refuses_public_network_and_mismatched_signer_key(clean_db: str, verifie
         )
 
 
-# ---------------------------------------------------------------------------
 # 2. Reliability & Fault-Injection Tests (Real PostgreSQL 18.7 + controlled doubles)
-# ---------------------------------------------------------------------------
 
 
 def test_fault_injection_ipfs_retry_and_exhaustion_before_broadcast(
@@ -501,7 +495,7 @@ def test_fault_injection_ipfs_retry_and_exhaustion_before_broadcast(
         )
 
     svc = make_service(flaky_ipfs, published_audits)
-    prep = svc.request_audit(
+    svc.request_audit(
         onchain_image_id=1,
         mode="synthetic_demo",
         forecast_date=date(2026, 10, 5),
@@ -610,7 +604,7 @@ def test_fault_injection_crash_before_broadcast_lost_rpc_and_reconcile_at_max_at
         get_pending_nonce_fn=lambda _a: 5,
         sign_tx_fn=make_sign_fn(signed_tx_1, 1),
     )
-    prep1 = svc1.request_audit(
+    svc1.request_audit(
         onchain_image_id=1,
         mode="synthetic_demo",
         forecast_date=date(2026, 10, 5),
@@ -944,9 +938,7 @@ def test_live_runtime_vs_synthetic_demo_isolation_and_cold_start(
     assert prep_cold.input_payload["historyMetadata"]["availableHistoryDays"] == 1
 
 
-# ---------------------------------------------------------------------------
 # 2b. LAB3-07R Targeted Reliability Hardening Regression Tests
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("failure", ["prediction", "report"])
@@ -1597,9 +1589,7 @@ def test_regression_live_suite_refuses_foreign_stand_without_explicit_flag() -> 
     )
 
 
-# ---------------------------------------------------------------------------
 # 3. Live End-to-End Integration Test (Real PostgreSQL 18.7 + Kubo + Hardhat)
-# ---------------------------------------------------------------------------
 
 
 def _live_services_available(ipfs_url: str) -> tuple[bool, str]:

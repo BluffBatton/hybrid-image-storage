@@ -15,7 +15,7 @@ import io
 import json
 import os
 import secrets
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -234,9 +234,6 @@ class _FakeDeploymentCtx:
         self.signer_keys: dict[str, str] = {}
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -359,9 +356,7 @@ def _seed_image_in_db_and_storage(
     return {"row": row, "raw": raw, "enc": enc, "cid": cid, "orig_hash": orig_hash}
 
 
-# ---------------------------------------------------------------------------
 # 1. ML & SHAP API Tests
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -450,7 +445,6 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
     op_hdr = _auth_hdr(admin.address, cfg_main)
 
     with TestClient(app_main) as client:
-        # 1) GET /api/ml/models returns all 4 real frozen models with exact metrics!
         r_models = client.get("/api/ml/models")
         assert r_models.status_code == 200, r_models.text
         mdata = r_models.json()
@@ -534,7 +528,6 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
         assert r_adhoc.json()["mode"] == "adhoc_validation"
         assert r_adhoc.json()["persisted"] is False
 
-        # 5) GET /api/ml/predictions and GET /api/ml/predictions/1 + deployment isolation!
         list_demo = client.get("/api/ml/predictions", params={"mode": "synthetic_demo"}).json()
         assert list_demo["total_returned"] == 1 and list_demo["items"][0]["forecast_id"] == fd["forecast_id"]
         det = client.get("/api/ml/predictions/1", params={"mode": "synthetic_demo"}).json()
@@ -567,9 +560,7 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
         app_main.state.hybrid.forecaster = orig_forecaster
 
 
-# ---------------------------------------------------------------------------
 # 2. Cache Analytics, Simulation JSON/CSV, Planner, Daily Budget, Fallback LRU & Clear
-# ---------------------------------------------------------------------------
 
 
 def test_cache_analytics_simulation_planner_budget_fallback_and_safe_clear(
@@ -727,9 +718,7 @@ def test_cache_analytics_simulation_planner_budget_fallback_and_safe_clear(
         assert ram.keys_lru_order() == [keys[1], keys[2], keys[0]]
 
 
-# ---------------------------------------------------------------------------
 # 3. Oracle Publication, Jobs Log Sanitization, Audit Verification & Security RBAC
-# ---------------------------------------------------------------------------
 
 
 def test_oracle_publish_idempotency_recovery_audit_tamper_and_operator_rbac(
@@ -761,19 +750,11 @@ def test_oracle_publish_idempotency_recovery_audit_tamper_and_operator_rbac(
         ipfs_add_fn=lambda data, **_kw: ipfs.add(data),
     )
 
-    # Wire deterministic in-process confirmation helper on oracle_svc for fast unit testing
-    # (real Hardhat + Kubo live broadcast is verified in our 17-step live E2E + 14 Oracle tests!)
+    # Simulate confirmation locally. The live suite exercises real broadcasts.
     fail_process = [False]
-    orig_process = oracle_svc.process_job
 
     def _controlled_process(job_id: int, *, now: datetime | None = None):
-        from backend.db import (
-            get_oracle_job,
-            mark_oracle_job_confirmed,
-            mark_oracle_job_prepared,
-            mark_oracle_job_submitted,
-            record_oracle_job_retryable_error,
-        )
+        from backend.db import get_oracle_job
         from oracle.reports import build_audit_input
 
         with get_connection(clean_db) as conn:

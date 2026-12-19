@@ -4,7 +4,7 @@ import { sameForecast } from './ml-chain.js';
 export const forecastPageSize = 8;
 const pageLimit = 50;
 
-export function forecastQuery(forecast, extra = {}) {
+function forecastQuery(forecast, extra = {}) {
   return new URLSearchParams({
     mode: forecast.mode, image_id: forecast.image_id, forecast_date: forecast.forecast_date, ...extra,
   });

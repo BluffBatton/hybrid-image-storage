@@ -57,9 +57,7 @@ class StateTransitionError(RuntimeError):
     """Raised when an invalid upload or oracle job state/lease transition is attempted."""
 
 
-# ---------------------------------------------------------------------------
 # Strict input validation & row normalization helpers
-# ---------------------------------------------------------------------------
 
 
 def normalize_uint256(value: int, name: str, *, allow_zero: bool = False) -> int:
@@ -243,9 +241,7 @@ def _normalize_rows(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     return [r for r in (_normalize_row(row) for row in rows) if r is not None]
 
 
-# ---------------------------------------------------------------------------
 # 1. auth_nonces
-# ---------------------------------------------------------------------------
 
 
 def create_auth_nonce(
@@ -334,9 +330,7 @@ def redeem_auth_nonce(
         return _normalize_row(cur.fetchone())
 
 
-# ---------------------------------------------------------------------------
 # 2 & 3. pending_uploads and images
-# ---------------------------------------------------------------------------
 
 
 def create_pending_upload(
@@ -802,9 +796,7 @@ def list_images(
         return _normalize_rows(cur.fetchall())
 
 
-# ---------------------------------------------------------------------------
 # 4. access_log & historical ML features
-# ---------------------------------------------------------------------------
 
 
 def record_access_log(
@@ -1186,9 +1178,7 @@ def build_live_ml_features(
     }
 
 
-# ---------------------------------------------------------------------------
 # 5. ml_forecasts
-# ---------------------------------------------------------------------------
 
 
 def forecast_values(prediction: Mapping[str, Any]) -> dict[str, Any]:
@@ -1557,9 +1547,7 @@ def get_plan_item_for_forecast(
     return None
 
 
-# ---------------------------------------------------------------------------
 # 6. cache_plans
-# ---------------------------------------------------------------------------
 
 
 def save_cache_plan(
@@ -1680,9 +1668,7 @@ def list_cache_plans(
         return _normalize_rows(cur.fetchall())
 
 
-# ---------------------------------------------------------------------------
 # 7. oracle_jobs (single active worker per deployment with lease fencing)
-# ---------------------------------------------------------------------------
 
 
 def compute_oracle_idempotency_key(
@@ -2473,9 +2459,7 @@ def requeue_paused_oracle_jobs(
         return _normalize_rows(cur.fetchall())
 
 
-# ---------------------------------------------------------------------------
 # 8 & 9. notifications and chain_sync_state (OPT-5)
-# ---------------------------------------------------------------------------
 
 
 def insert_notification(

@@ -120,17 +120,14 @@ async function main() {
     buyerAddr = buyer.address;
   }
 
-  // 1. Deploy ImageRegistry(admin, pauser)
   const imageRegistryArgs = [adminAddr, pauserAddr];
   const imageRegistry = await ethers.deployContract("ImageRegistry", imageRegistryArgs, deployer);
   const imageInfo = await confirmDeployment("ImageRegistry", imageRegistry, imageRegistryArgs);
 
-  // 2. Deploy AccessPayment(imageRegistry, admin, pauser)
   const accessPaymentArgs = [imageInfo.address, adminAddr, pauserAddr];
   const accessPayment = await ethers.deployContract("AccessPayment", accessPaymentArgs, deployer);
   const paymentInfo = await confirmDeployment("AccessPayment", accessPayment, accessPaymentArgs);
 
-  // 3. Deploy CacheAuditRegistry(admin, pauser, oracle)
   const cacheAuditArgs = [adminAddr, pauserAddr, oracleAddr];
   const cacheAuditRegistry = await ethers.deployContract("CacheAuditRegistry", cacheAuditArgs, deployer);
   const auditInfo = await confirmDeployment("CacheAuditRegistry", cacheAuditRegistry, cacheAuditArgs);

@@ -605,7 +605,6 @@ def retrieve_image_with_cache(
     expected_hash = bytes(record["original_hash"])
     aes_key = load_key_fn(keys_dir, image_id)
 
-    # 3. Try RAM Cache first.
     cached_encrypted = cache.get(cache_key)
     if cached_encrypted is not None:
         return _verify_and_decrypt_cached(cache, cache_key, cached_encrypted, aes_key, expected_hash, t_start)

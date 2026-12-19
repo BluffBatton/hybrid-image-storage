@@ -251,9 +251,7 @@ def _sign_message(acct: Any, message: str) -> str:
     return sig_hex if sig_hex.startswith("0x") else "0x" + sig_hex
 
 
-# ---------------------------------------------------------------------------
 # 1. Startup, Config Hardening & OpenAPI Validity
-# ---------------------------------------------------------------------------
 
 
 def test_config_validation_rejects_weak_secret_multi_worker_and_wildcard_cors(
@@ -310,7 +308,6 @@ def test_app_startup_and_openapi_schema_and_docs_valid(
     )
 
     with TestClient(app) as client:
-        # 1) /openapi.json valid OpenAPI 3.x with all LAB3-09A routes and BearerAuth scheme!
         spec_resp = client.get("/openapi.json")
         assert spec_resp.status_code == 200
         spec = spec_resp.json()
@@ -324,7 +321,6 @@ def test_app_startup_and_openapi_schema_and_docs_valid(
         assert sec_schemes["BearerAuth"]["type"] == "http"
         assert sec_schemes["BearerAuth"]["scheme"] == "bearer"
 
-        # 2) /docs Swagger UI loads cleanly!
         docs_resp = client.get("/docs")
         assert docs_resp.status_code == 200
         assert "swagger-ui" in docs_resp.text.lower()
@@ -342,9 +338,7 @@ def test_app_startup_and_openapi_schema_and_docs_valid(
         assert "access-control-allow-origin" not in cors_bad.headers
 
 
-# ---------------------------------------------------------------------------
 # 2. Health Endpoint (Healthy, Degraded, Unavailable & Secret Redaction)
-# ---------------------------------------------------------------------------
 
 
 def test_framework_and_unexpected_http_errors_are_sanitized(clean_db: str, manifest_file: Path, caplog) -> None:
@@ -456,9 +450,7 @@ def test_health_reports_degraded_when_ipfs_down_and_503_when_postgres_down(
         assert clean_db not in resp.text
 
 
-# ---------------------------------------------------------------------------
 # 3. Wallet Auth: Nonce, EIP-191 Sign-In, Wrong Signer, Expiry, Replay, Concurrency
-# ---------------------------------------------------------------------------
 
 
 def test_wallet_auth_full_flow_wrong_signer_expiry_and_replay_protection(
@@ -480,7 +472,6 @@ def test_wallet_auth_full_flow_wrong_signer_expiry_and_replay_protection(
     )
 
     with TestClient(app) as client:
-        # 1) Invalid address rejected cleanly.
         bad_addr = client.get("/api/auth/nonce", params={"address": "0x1234"})
         assert bad_addr.status_code in (400, 422)
 
@@ -507,7 +498,6 @@ def test_wallet_auth_full_flow_wrong_signer_expiry_and_replay_protection(
         assert wrong_resp.status_code == 401
         assert wrong_resp.json()["code"] == "signer_mismatch"
 
-        # 4) Valid EIP-191 signature by user_acct succeeds and issues Bearer session token!
         valid_sig = _sign_message(user_acct, ndata["message"])
         ok_resp = client.post(
             "/api/auth/verify",
@@ -530,7 +520,6 @@ def test_wallet_auth_full_flow_wrong_signer_expiry_and_replay_protection(
         assert replay_resp.status_code == 401
         assert replay_resp.json()["code"] == "nonce_reused"
 
-        # 6) /api/auth/me works with valid Bearer token and protects against unauthorized access!
         me_ok = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
         assert me_ok.status_code == 200
         assert me_ok.json()["address"] == user_acct.address
@@ -610,9 +599,7 @@ def test_concurrent_nonce_redemption_allows_strictly_one_success_in_postgres(
     assert statuses.count(401) == n_workers - 1
 
 
-# ---------------------------------------------------------------------------
 # 4. Bearer Token Security, Scope Isolation & Live Role Enforcement
-# ---------------------------------------------------------------------------
 
 
 def test_bearer_token_tampering_expiry_and_chain_deployment_isolation(

@@ -222,7 +222,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("Using explicitly allowed local Hardhat node on 127.0.0.1:8545 (will not stop).", flush=True)
 
-        # 1) Deploy local contracts & seed demo images #1 and #2
         _run_step(_npm_cmd(["run", "deploy:local"]), cwd=repo_root / "contracts", env=env, label="deploy:local")
         _run_step(
             [python_exe, str(Path("scripts") / "seed_demo.py"), "--network", "localhost", "--force"],
@@ -309,7 +308,6 @@ def main(argv: list[str] | None = None) -> int:
         evidence_path.write_text(json.dumps(evidence, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"Saved live evidence to {evidence_path}", flush=True)
 
-        # 3) Run ALL Oracle Service tests
         _run_step(
             [python_exe, "-m", "pytest", "oracle/tests/test_oracle_service.py", "-v"],
             cwd=repo_root,
@@ -317,7 +315,6 @@ def main(argv: list[str] | None = None) -> int:
             label="pytest oracle/tests/test_oracle_service.py",
         )
 
-        # 4) Run ALL PostgreSQL DB tests
         _run_step(
             [python_exe, "-m", "pytest", "backend/tests/test_db_layer.py", "-v"],
             cwd=repo_root,
@@ -325,7 +322,6 @@ def main(argv: list[str] | None = None) -> int:
             label="pytest backend/tests/test_db_layer.py",
         )
 
-        # 5) Run ALL 32 Lab 2 Python regression tests
         _run_step(
             [
                 python_exe,

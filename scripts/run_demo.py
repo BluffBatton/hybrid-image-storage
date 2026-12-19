@@ -150,7 +150,6 @@ def run_full_demo(
     buyer = ctx.accounts["buyer"]
     oracle = ctx.accounts["oracle"]
 
-    # Step 1: Network, contracts, and IPFS connectivity
     print("============================================================")
     print(" Hybrid Image Storage — Lab 2 End-to-End Demonstration")
     print("============================================================")
@@ -166,7 +165,6 @@ def run_full_demo(
         if url := explorer_address_url(ctx, addr):
             print(f"    Explorer        : {url}")
 
-    # Step 2: Load seeded image and verify on-chain ImageRecord
     seeded = _load_seeded_image(ctx, repo_root, image_id)
     target_image_id = int(seeded["imageId"])
     rec = get_image_record(ctx, target_image_id)
@@ -206,13 +204,11 @@ def run_full_demo(
         raise RuntimeError("Expected AccessDeniedError before purchase")
     print(f"\n[Step 3] Buyer access before purchase: hasAccess=False -> retrieval DENIED (fail-closed)")
 
-    # Step 4: Read sale price from AccessPayment
     price_wei, sale_enabled = get_sale_terms(ctx, target_image_id)
     if not sale_enabled or price_wei <= 0:
         raise RuntimeError(f"Sale is not enabled for imageId={target_image_id}")
     print(f"\n[Step 4] On-chain sale terms: enabled={sale_enabled}, price={price_wei} wei ({format_eth(price_wei)} ETH)")
 
-    # Step 5: Buyer purchases access via buyAccess
     latest_ts = int(ctx.w3.eth.get_block("latest")["timestamp"])
     deadline = latest_ts + 3600
     buy_tx = buy_access(ctx, buyer, target_image_id, price_wei, deadline)
@@ -221,7 +217,6 @@ def run_full_demo(
     print(f"\n[Step 5] Buyer purchased access (hasAccess=True)")
     _print_tx(ctx, "buyAccess()", buy_tx)
 
-    # Steps 6-8: Fetch encrypted object from IPFS, decrypt AES-256-GCM, verify original SHA-256
     retrieved = retrieve_and_verify_image(
         image_id=target_image_id,
         user_address=buyer,
@@ -246,7 +241,6 @@ def run_full_demo(
         raise RuntimeError("Tampered image unexpectedly matched originalHash")
     print(f"\n[Step 9] Tampered image copy SHA-256 check: FAIL (MISMATCH: {sha256_hex(tampered_bytes)})")
 
-    # Steps 10-12: Mock Oracle forecast, canonical JSON artifacts, IPFS report pin, publishAudit
     input_payload = extract_dataset_input_features(
         features_csv_path=features_csv,
         dataset_image_id=DEFAULT_DATASET_IMAGE_ID,
@@ -303,7 +297,6 @@ def run_full_demo(
     print(f"  Report SHA-256    : PASS (MATCH: {sha256_hex(fetched_report)})")
     print(f"  Tampered report   : FAIL (MISMATCH: {sha256_hex(bytes(tampered_report))})")
 
-    # Step 15: Owner withdraws accumulated payment via withdraw
     bal_before = get_payment_balance(ctx, owner)
     if bal_before < price_wei:
         raise RuntimeError(f"Insufficient owner balance: {bal_before} < {price_wei}")
@@ -314,7 +307,6 @@ def run_full_demo(
     print(f"\n[Step 15] Owner withdrew {price_wei} wei ({format_eth(price_wei)} ETH); remaining balance={bal_after} wei")
     _print_tx(ctx, "withdraw()", withdraw_tx)
 
-    # Step 16: Owner revokes buyer access
     revoke_tx = revoke_access(ctx, owner, target_image_id, buyer)
     if check_access(ctx, target_image_id, buyer):
         raise RuntimeError("Expected hasAccess == False after revokeAccess")

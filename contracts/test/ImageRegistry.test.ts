@@ -286,7 +286,6 @@ describe("ImageRegistry", function () {
       const { registry, admin, pauser, owner, otherUser, sampleHash2, imageId } =
         await connection.networkHelpers.loadFixture(deployWithRegisteredImageFixture);
 
-      // Register a second image and suspend it before global pause
       await asSigner(registry, owner).registerImage(SAMPLE_CID_2, sampleHash2);
       const suspendedId = 2n;
       await asSigner(registry, owner).suspendImage(suspendedId);
