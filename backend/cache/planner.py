@@ -57,6 +57,7 @@ from backend.db import (
     update_ml_forecast_should_cache,
 )
 from backend.db.queries import (
+    forecast_values,
     normalize_deployment_id,
     normalize_eth_address,
     normalize_sha256_hex,
@@ -66,6 +67,7 @@ from backend.image_flow import IntegrityMismatchError
 from ml.config import DEFAULT_ARTIFACTS_DIR, DEFAULT_TRUSTED_MANIFEST_PATH, REPO_ROOT
 from ml.inference import DemandForecaster, features_equal
 from oracle.preparation import (
+    live_history_metadata,
     DEFAULT_DATASET_FEATURES_CSV,
     EXPECTED_PRODUCTION_MODEL_SHA256,
     PreparedForecastJob,
@@ -642,13 +644,7 @@ def run_cache_plan_and_prefetch(
                         feature_source = live_info["feature_source"]
                         has_full_history = bool(live_info["has_full_7d_history"])
                         resolved_ds_id = None
-                        history_metadata = {
-                            "availableHistoryDays": live_info["available_history_days"],
-                            "hasFull7dHistory": live_info["has_full_7d_history"],
-                            "isColdStart": live_info["is_cold_start"],
-                            "missingHistoryDates": live_info["missing_history_dates"],
-                            "firstFullObservedDate": live_info["first_full_observed_date"].isoformat(),
-                        }
+                        history_metadata = live_history_metadata(live_info)
 
                     pred = active_forecaster.predict_one(features, include_interval=True, include_shap=True)
                     key = CacheKey(**scope, image_id=img_id)
@@ -716,14 +712,7 @@ def run_cache_plan_and_prefetch(
                         feature_source=prep["feature_source"],
                         dataset_image_id=prep["resolved_ds_id"],
                         features=prep["features"],
-                        raw_prediction=float(pred["raw_prediction"]),
-                        predicted_count=float(pred["prediction"]),
-                        interval_low=float(pred["lower"]),
-                        interval_high=float(pred["upper"]),
-                        nominal_coverage=float(pred["nominal_coverage"]),
-                        clipped_to_zero=bool(pred["clipped_to_zero"]),
-                        shap_values=pred["shap_contributions"],
-                        base_value=float(pred["shap_base_value"]),
+                        **forecast_values(pred),
                         should_cache=None,
                     )
                     fc_id = int(fc_row["forecast_id"])

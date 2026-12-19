@@ -156,7 +156,8 @@ def compute_day_block_bootstrap_ci(
     squared errors, count, sum of y_true), which is mathematically identical to
     recomputing global MAE, RMSE, and WAPE on the concatenated resampled rows.
     """
-    unique_dates = np.array(sorted(set(str(d) for d in dates)))
+    date_strs = np.asarray([str(d) for d in dates])
+    unique_dates = np.array(sorted(set(date_strs.tolist())))
     n_dates = int(unique_dates.size)
     if date_index_matrix.shape[1] != n_dates:
         raise ValueError(
@@ -165,7 +166,6 @@ def compute_day_block_bootstrap_ci(
 
     yt = np.asarray(y_true, dtype=np.float64)
     yp = postprocess_predictions(y_pred)
-    date_strs = np.asarray([str(d) for d in dates])
 
     day_n = np.empty(n_dates, dtype=np.float64)
     day_abs_err = np.empty(n_dates, dtype=np.float64)
@@ -174,11 +174,12 @@ def compute_day_block_bootstrap_ci(
 
     for idx, d_str in enumerate(unique_dates):
         mask = date_strs == d_str
-        err = yt[mask] - yp[mask]
-        day_n[idx] = float(np.sum(mask))
+        actual = yt[mask]
+        err = actual - yp[mask]
+        day_n[idx] = float(len(actual))
         day_abs_err[idx] = float(np.sum(np.abs(err)))
         day_sq_err[idx] = float(np.sum(err * err))
-        day_y_sum[idx] = float(np.sum(yt[mask]))
+        day_y_sum[idx] = float(np.sum(actual))
 
     sampled_n = np.sum(day_n[date_index_matrix], axis=1)
     sampled_abs = np.sum(day_abs_err[date_index_matrix], axis=1)
@@ -189,12 +190,7 @@ def compute_day_block_bootstrap_ci(
     rmse_samples = np.sqrt(sampled_sq / sampled_n)
 
     valid_wape_mask = sampled_y > 0.0
-    valid_wape_count = int(np.sum(valid_wape_mask))
-    wape_samples = (
-        100.0 * sampled_abs[valid_wape_mask] / sampled_y[valid_wape_mask]
-        if valid_wape_count > 0
-        else np.array([], dtype=np.float64)
-    )
+    wape_samples = 100.0 * sampled_abs[valid_wape_mask] / sampled_y[valid_wape_mask]
 
     alpha = 1.0 - ci_level
     lo_pct = 100.0 * (alpha / 2.0)
@@ -218,7 +214,7 @@ def compute_day_block_bootstrap_ci(
         "mae": summarize(mae_samples),
         "rmse": summarize(rmse_samples),
         "wape": summarize(wape_samples),
-        "valid_wape_resamples": valid_wape_count,
+        "valid_wape_resamples": int(wape_samples.size),
     }
 
 
@@ -296,48 +292,43 @@ def analyze_errors_on_test(
         return {
             "n_rows": n,
             "actual_sum": float(np.sum(yt_sub)),
-            "mae": metrics["mae"],
-            "rmse": metrics["rmse"],
-            "wape": metrics["wape"],
+            **metrics,
             "bias_pred_minus_actual": float(np.mean(yp_sub - yt_sub)),
         }
 
+    # Each model is evaluated on exactly the same rows.
+    groups = {
+        "by_popularity_segment": {
+            name: segments == name for name in ("very_low_tail", "low", "medium_high", "top_10_hot")
+        },
+        "by_target_regime": {
+            "zero_actual": y_true == 0.0,
+            "low_actual_1_to_4": (y_true >= 1.0) & (y_true <= 4.0),
+            "medium_actual_5_to_19": (y_true >= 5.0) & (y_true <= 19.0),
+            "high_peak_20_plus": y_true >= 20.0,
+        },
+        "by_weekday": {str(wd): weekdays == wd for wd in range(7)},
+        "by_date": {day: dates == day for day in sorted(set(dates.tolist()))},
+    }
     by_model: dict[str, Any] = {}
-    unique_dates = sorted(set(dates.tolist()))
     for model_id in MODEL_ORDER:
         yp = predictions_by_model[model_id]
-        diff = y_true - yp  # positive = underestimation, negative = overestimation
-
-        by_pop = {
-            seg: _subset_stats(segments == seg, yp)
-            for seg in ("very_low_tail", "low", "medium_high", "top_10_hot")
-        }
-        by_target_regime = {
-            "zero_actual": _subset_stats(y_true == 0.0, yp),
-            "low_actual_1_to_4": _subset_stats((y_true >= 1.0) & (y_true <= 4.0), yp),
-            "medium_actual_5_to_19": _subset_stats((y_true >= 5.0) & (y_true <= 19.0), yp),
-            "high_peak_20_plus": _subset_stats(y_true >= 20.0, yp),
-        }
-        by_weekday = {str(wd): _subset_stats(weekdays == wd, yp) for wd in range(7)}
-        by_date = {d_str: _subset_stats(dates == d_str, yp) for d_str in unique_dates}
-
+        diff = y_true - yp
+        under = diff[diff > 0.0]
+        over = -diff[diff < 0.0]
         by_model[model_id] = {
             "overall_bias_pred_minus_actual": float(np.mean(yp - y_true)),
-            "mean_underestimation_when_under": (
-                float(np.mean(diff[diff > 0.0])) if np.any(diff > 0.0) else 0.0
-            ),
-            "mean_overestimation_when_over": (
-                float(np.mean(-diff[diff < 0.0])) if np.any(diff < 0.0) else 0.0
-            ),
+            "mean_underestimation_when_under": float(np.mean(under)) if under.size else 0.0,
+            "mean_overestimation_when_over": float(np.mean(over)) if over.size else 0.0,
             "large_underestimation_ge_5_count": int(np.sum(diff >= 5.0)),
             "large_overestimation_ge_5_count": int(np.sum(diff <= -5.0)),
             "max_underestimation": float(np.max(diff)),
             "max_overestimation": float(np.max(-diff)),
-            "by_popularity_segment": by_pop,
-            "by_target_regime": by_target_regime,
-            "by_weekday": by_weekday,
-            "by_date": by_date,
         }
+        for group, masks in groups.items():
+            by_model[model_id][group] = {
+                name: _subset_stats(mask, yp) for name, mask in masks.items()
+            }
 
     return {"by_model": by_model}
 
@@ -639,25 +630,13 @@ def _write_model_comparison_csv(
     eval_models: dict[str, Any],
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    metric_names = ("mae", "rmse", "wape")
     columns = (
         "model_id",
         "algorithm",
         "config_id",
-        "val_select_mae",
-        "val_select_rmse",
-        "val_select_wape",
-        "val_cal_mae",
-        "val_cal_rmse",
-        "val_cal_wape",
-        "test_mae",
-        "test_mae_ci95_low",
-        "test_mae_ci95_high",
-        "test_rmse",
-        "test_rmse_ci95_low",
-        "test_rmse_ci95_high",
-        "test_wape",
-        "test_wape_ci95_low",
-        "test_wape_ci95_high",
+        *(f"{split}_{metric}" for split in ("val_select", "val_cal") for metric in metric_names),
+        *(f"test_{metric}{suffix}" for metric in metric_names for suffix in ("", "_ci95_low", "_ci95_high")),
         "test_mae_improvement_vs_baseline_pct",
         "test_picp_pct",
         "test_mpiw",
@@ -678,26 +657,15 @@ def _write_model_comparison_csv(
             ci = m["test_bootstrap_ci_95"]
             iv = m["test_interval_metrics"]
             bm = m["inference_benchmark"]
+            values = [(name, scores[name]) for scores in (vs, vc) for name in metric_names]
+            for name in metric_names:
+                values.extend((name, value) for value in (tm[name], ci[name]["ci_low"], ci[name]["ci_high"]))
             writer.writerow(
                 (
                     model_id,
                     m["algorithm"],
                     m["config_id"],
-                    f"{vs['mae']:.9f}",
-                    f"{vs['rmse']:.9f}",
-                    "" if vs["wape"] is None else f"{vs['wape']:.9f}",
-                    f"{vc['mae']:.9f}",
-                    f"{vc['rmse']:.9f}",
-                    "" if vc["wape"] is None else f"{vc['wape']:.9f}",
-                    f"{tm['mae']:.9f}",
-                    f"{ci['mae']['ci_low']:.9f}",
-                    f"{ci['mae']['ci_high']:.9f}",
-                    f"{tm['rmse']:.9f}",
-                    f"{ci['rmse']['ci_low']:.9f}",
-                    f"{ci['rmse']['ci_high']:.9f}",
-                    "" if tm["wape"] is None else f"{tm['wape']:.9f}",
-                    "" if ci["wape"]["ci_low"] is None else f"{ci['wape']['ci_low']:.9f}",
-                    "" if ci["wape"]["ci_high"] is None else f"{ci['wape']['ci_high']:.9f}",
+                    *("" if name == "wape" and value is None else f"{value:.9f}" for name, value in values),
                     ""
                     if m["test_mae_improvement_vs_baseline_pct"] is None
                     else f"{m['test_mae_improvement_vs_baseline_pct']:.6f}",
@@ -858,22 +826,12 @@ def run_evaluation_pipeline(
     else:
         nfr02_status = "FAIL"
 
-    best_overall_on_test = min(
-        MODEL_ORDER,
-        key=lambda m: (
-            float(test_metrics_by_model[m]["mae"]),
-            float(test_metrics_by_model[m]["rmse"]),
-            m,
-        ),
-    )
-    best_trained_on_test = min(
-        TRAINED_MODEL_IDS,
-        key=lambda m: (
-            float(test_metrics_by_model[m]["mae"]),
-            float(test_metrics_by_model[m]["rmse"]),
-            m,
-        ),
-    )
+    def test_rank(model_id: str) -> tuple[float, float, str]:
+        metrics = test_metrics_by_model[model_id]
+        return float(metrics["mae"]), float(metrics["rmse"]), model_id
+
+    best_overall_on_test = min(MODEL_ORDER, key=test_rank)
+    best_trained_on_test = min(TRAINED_MODEL_IDS, key=test_rank)
 
     # 7. Inference benchmarks, error analysis, SHAP (for lgbm_11), and auxiliary learning curves.
     benchmark_summary = benchmark_inference(loaded_models, X_test, load_times_ms)
@@ -933,52 +891,43 @@ def run_evaluation_pipeline(
     # 9. Generate all 8 mandatory scientific figures (300 DPI PNG).
     figure_paths: list[str] = []
     if generate_plots:
+        def figure_path(filename: str) -> Path:
+            figure_paths.append(f"figures/{filename}")
+            return figures_dir / filename
+
         selected_label = f"{MODEL_LABELS[selected_model_id]} ({eval_models[selected_model_id]['config_id']})"
-        plot_01_learning_curves(learning_curves, figures_dir / "01_learning_curves.png")
+        plot_01_learning_curves(learning_curves, figure_path("01_learning_curves.png"))
         plot_02_predicted_vs_actual(
             y_test,
             pred_by_model[selected_model_id],
             selected_label,
             float(test_metrics_by_model[selected_model_id]["mae"]),
             float(test_metrics_by_model[selected_model_id]["rmse"]),
-            figures_dir / "02_predicted_vs_actual.png",
+            figure_path("02_predicted_vs_actual.png"),
         )
         plot_03_residuals_distribution(
             y_test,
             pred_by_model[selected_model_id],
             selected_label,
-            figures_dir / "03_residuals_distribution.png",
+            figure_path("03_residuals_distribution.png"),
         )
         plot_04_feature_importance_shap(
             shap_matrix,
             X_test,
             shap_summary,
             selected_label,
-            figures_dir / "04_feature_importance_shap.png",
+            figure_path("04_feature_importance_shap.png"),
         )
-        plot_05_model_comparison_ci(eval_models, figures_dir / "05_model_comparison_ci.png")
+        plot_05_model_comparison_ci(eval_models, figure_path("05_model_comparison_ci.png"))
         plot_06_hyperparameter_sensitivity(
-            tuning_df, figures_dir / "06_hyperparameter_sensitivity.png"
+            tuning_df, figure_path("06_hyperparameter_sensitivity.png")
         )
         plot_07_error_analysis_by_popularity(
-            error_analysis, figures_dir / "07_error_analysis_by_popularity.png"
+            error_analysis, figure_path("07_error_analysis_by_popularity.png")
         )
         plot_08_error_analysis_by_weekday_date(
-            error_analysis, figures_dir / "08_error_analysis_by_weekday_date.png"
+            error_analysis, figure_path("08_error_analysis_by_weekday_date.png")
         )
-        figure_paths = [
-            f"figures/{name}"
-            for name in (
-                "01_learning_curves.png",
-                "02_predicted_vs_actual.png",
-                "03_residuals_distribution.png",
-                "04_feature_importance_shap.png",
-                "05_model_comparison_ci.png",
-                "06_hyperparameter_sensitivity.png",
-                "07_error_analysis_by_popularity.png",
-                "08_error_analysis_by_weekday_date.png",
-            )
-        ]
 
     # 10. Save evaluation_summary.json (never mutating model_manifest.json).
     evaluation_summary = {

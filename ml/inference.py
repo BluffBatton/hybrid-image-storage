@@ -3,7 +3,7 @@
 Design principles (KISS / DRY / SoC):
 - Loads the verified model and frozen VAL_CAL calibration ONCE per DemandForecaster instance.
 - Strictly validates the 5-feature contract from ``ml/config.py`` without arbitrary upper caps.
-- Reuses ``postprocess_predictions`` (ml/metrics.py) and ``apply_prediction_intervals``
+- Reuses ``postprocess_predictions`` (ml/metrics.py) and ``intervals_with_strata``
   (ml/calibration.py) without duplicating constants or recalibrating.
 - Computes individual SHAP explanations directly via LightGBM native ``pred_contrib=True``
   (no runtime ``shap`` package import), verifying exact additivity against ``raw_prediction``
@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ml.calibration import apply_prediction_intervals, assign_stratum_ids
+from ml.calibration import intervals_with_strata
 from ml.config import (
     DEFAULT_ARTIFACTS_DIR,
     DEFAULT_TRUSTED_MANIFEST_PATH,
@@ -128,19 +128,30 @@ def validate_feature_record(record: Mapping[str, Any]) -> dict[str, int | float]
     if unknown:
         raise FeatureValidationError(f"Unknown or forbidden feature(s): {unknown}")
 
-    lag1 = _validate_non_negative_int(record["lag1"], "lag1")
-    lag2 = _validate_non_negative_int(record["lag2"], "lag2")
-    lag7 = _validate_non_negative_int(record["lag7"], "lag7")
-    mean7 = _validate_non_negative_float(record["mean7"], "mean7")
-    weekday = _validate_weekday(record["weekday"])
-
     return {
-        "lag1": lag1,
-        "lag2": lag2,
-        "lag7": lag7,
-        "mean7": mean7,
-        "weekday": weekday,
+        "lag1": _validate_non_negative_int(record["lag1"], "lag1"),
+        "lag2": _validate_non_negative_int(record["lag2"], "lag2"),
+        "lag7": _validate_non_negative_int(record["lag7"], "lag7"),
+        "mean7": _validate_non_negative_float(record["mean7"], "mean7"),
+        "weekday": _validate_weekday(record["weekday"]),
     }
+
+
+def _integer_column(series: pd.Series, name: str) -> np.ndarray:
+    values = series.to_numpy()
+    if (values < 0).any():
+        raise FeatureValidationError(f"Column '{name}' contains negative values")
+    if (values > MAX_EXACT_FLOAT64_INT).any():
+        raise FeatureValidationError(
+            f"Column '{name}' contains integers exceeding exact float64 precision ({MAX_EXACT_FLOAT64_INT})"
+        )
+    if name == "weekday":
+        if (values < WEEKDAY_MIN).any() or (values > WEEKDAY_MAX).any():
+            raise FeatureValidationError(
+                f"Column 'weekday' contains values outside [{WEEKDAY_MIN}, {WEEKDAY_MAX}]"
+            )
+        return values.astype(np.int64)
+    return values.astype(np.float64)
 
 
 def validate_feature_batch(
@@ -172,26 +183,12 @@ def validate_feature_batch(
                 raise FeatureValidationError(f"Column '{col}' contains NaN/missing values")
 
             if pd.api.types.is_integer_dtype(series):
-                arr = series.to_numpy()
-                if (arr < 0).any():
-                    raise FeatureValidationError(f"Column '{col}' contains negative values")
-                if (arr > MAX_EXACT_FLOAT64_INT).any():
-                    raise FeatureValidationError(
-                        f"Column '{col}' contains integers exceeding exact float64 precision ({MAX_EXACT_FLOAT64_INT})"
-                    )
-                if col == "weekday" and ((arr < WEEKDAY_MIN).any() or (arr > WEEKDAY_MAX).any()):
-                    raise FeatureValidationError(
-                        f"Column 'weekday' contains values outside [{WEEKDAY_MIN}, {WEEKDAY_MAX}]"
-                    )
-                validated_cols[col] = arr.astype(np.int64 if col == "weekday" else np.float64)
+                validated_cols[col] = _integer_column(series, col)
+            elif col == "weekday":
+                validated_cols[col] = np.array([_validate_weekday(v) for v in series.tolist()], dtype=np.int64)
             else:
-                # Object/mixed/float columns use the exact same elementwise contract as validate_feature_record.
-                if col == "weekday":
-                    vals = [_validate_weekday(v) for v in series.tolist()]
-                    validated_cols[col] = np.array(vals, dtype=np.int64)
-                else:
-                    vals = [_validate_non_negative_int(v, col) for v in series.tolist()]
-                    validated_cols[col] = np.array(vals, dtype=np.float64)
+                vals = [_validate_non_negative_int(v, col) for v in series.tolist()]
+                validated_cols[col] = np.array(vals, dtype=np.float64)
 
         mean7_series = records["mean7"]
         if pd.api.types.is_bool_dtype(mean7_series):
@@ -207,22 +204,12 @@ def validate_feature_batch(
                 raise FeatureValidationError("Column 'mean7' contains NaN, Inf, or negative values")
             validated_cols["mean7"] = m_arr
         elif pd.api.types.is_integer_dtype(mean7_series):
-            m_int = mean7_series.to_numpy()
-            if (m_int < 0).any():
-                raise FeatureValidationError("Column 'mean7' contains negative values")
-            if (m_int > MAX_EXACT_FLOAT64_INT).any():
-                raise FeatureValidationError(
-                    f"Column 'mean7' contains integers exceeding exact float64 precision ({MAX_EXACT_FLOAT64_INT})"
-                )
-            validated_cols["mean7"] = m_int.astype(np.float64)
+            validated_cols["mean7"] = _integer_column(mean7_series, "mean7")
         else:
             vals_m = [_validate_non_negative_float(v, "mean7") for v in mean7_series.tolist()]
             validated_cols["mean7"] = np.array(vals_m, dtype=np.float64)
 
-        X = pd.DataFrame(
-            {col: validated_cols[col] for col in FEATURE_COLUMNS},
-            columns=list(FEATURE_COLUMNS),
-        )
+        X = pd.DataFrame(validated_cols, columns=list(FEATURE_COLUMNS))
         normalized_records = [
             {
                 "lag1": int(r[0]),
@@ -245,11 +232,11 @@ def validate_feature_batch(
     normalized_records = [validate_feature_record(item) for item in records]
     X = pd.DataFrame(
         {
-            "lag1": np.array([r["lag1"] for r in normalized_records], dtype=np.float64),
-            "lag2": np.array([r["lag2"] for r in normalized_records], dtype=np.float64),
-            "lag7": np.array([r["lag7"] for r in normalized_records], dtype=np.float64),
-            "mean7": np.array([r["mean7"] for r in normalized_records], dtype=np.float64),
-            "weekday": np.array([r["weekday"] for r in normalized_records], dtype=np.int64),
+            col: np.array(
+                [row[col] for row in normalized_records],
+                dtype=np.int64 if col == "weekday" else np.float64,
+            )
+            for col in FEATURE_COLUMNS
         },
         columns=list(FEATURE_COLUMNS),
     )
@@ -338,8 +325,7 @@ class DemandForecaster:
         lowers: np.ndarray | None = None
         uppers: np.ndarray | None = None
         if include_interval:
-            strata = assign_stratum_ids(preds)
-            lowers, uppers = apply_prediction_intervals(preds, self._model_calibration)
+            strata, lowers, uppers = intervals_with_strata(preds, self._model_calibration)
             if not (np.isfinite(lowers).all() and np.isfinite(uppers).all()):
                 raise RuntimeError("Prediction interval bounds contain NaN or Inf values")
 
@@ -412,12 +398,8 @@ class DemandForecaster:
         metadata: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Validate a single 5-feature mapping and return prediction, interval, and SHAP."""
-        X, normalized = validate_feature_batch([features])
-        result = self._predict_dataframe(
-            X,
-            normalized,
-            include_interval=include_interval,
-            include_shap=include_shap,
+        result = self.predict_batch(
+            [features], include_interval=include_interval, include_shap=include_shap
         )[0]
         if metadata is not None:
             result["metadata"] = dict(metadata)

@@ -17,6 +17,7 @@ import psycopg
 
 from backend.crypto_storage import sha256_bytes, verify_sha256
 from backend.db.queries import (
+    forecast_values,
     _first_full_utc_observation_date,
     build_live_ml_features,
     compute_oracle_idempotency_key,
@@ -45,7 +46,7 @@ from oracle.reports import (
     build_report_payload,
     canonical_json_bytes,
     date_to_utc_period_bounds,
-    resolve_safe_artifact_path,
+    resolve_artifact_paths,
     validate_safe_deployment_id,
     write_immutable_artifacts,
 )
@@ -169,6 +170,17 @@ def extract_synthetic_demo_features(
     raise OraclePreparationError(
         f"No row found in {features_csv_path.name} for dataset_image_id={dataset_image_id}, date={date_iso}"
     )
+
+
+def live_history_metadata(info: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the same observed history in a plan item and a direct oracle request."""
+    return {
+        "availableHistoryDays": info["available_history_days"],
+        "hasFull7dHistory": info["has_full_7d_history"],
+        "isColdStart": info["is_cold_start"],
+        "missingHistoryDates": info["missing_history_dates"],
+        "firstFullObservedDate": info["first_full_observed_date"].isoformat(),
+    }
 
 
 def _deterministic_live_history_metadata(
@@ -457,13 +469,7 @@ def prepare_forecast_and_enqueue_job(
             )
             features = feature_info["features"]
             feature_source = feature_info["feature_source"]
-            history_metadata = {
-                "availableHistoryDays": feature_info["available_history_days"],
-                "hasFull7dHistory": feature_info["has_full_7d_history"],
-                "isColdStart": feature_info["is_cold_start"],
-                "missingHistoryDates": feature_info["missing_history_dates"],
-                "firstFullObservedDate": feature_info["first_full_observed_date"].isoformat(),
-            }
+            history_metadata = live_history_metadata(feature_info)
             resolved_ds_id = None
         else:
             resolved_ds_id = dataset_image_id if dataset_image_id is not None else image_row["dataset_image_id"]
@@ -563,22 +569,9 @@ def prepare_forecast_and_enqueue_job(
             )
 
         # Load and strictly verify persisted canonical artifacts (never silently mask a conflicting decision).
-        stem = idem_key[:24]
-        in_path = resolve_safe_artifact_path(
-            oracle_artifacts_dir,
-            stored_path=existing_job_raw["input_path"],
-            chain_id=cid,
-            deployment_id=dep,
-            default_filename=f"input_{stem}.json",
-            repo_root=REPO_ROOT,
-        )
-        rep_path = resolve_safe_artifact_path(
-            oracle_artifacts_dir,
-            stored_path=existing_job_raw["report_path"],
-            chain_id=cid,
-            deployment_id=dep,
-            default_filename=f"report_{stem}.json",
-            repo_root=REPO_ROOT,
+        in_path, rep_path = resolve_artifact_paths(
+            oracle_artifacts_dir, chain_id=cid, deployment_id=dep, idempotency_key=idem_key,
+            input_path=existing_job_raw["input_path"], report_path=existing_job_raw["report_path"],
         )
         if not in_path.is_file() or not rep_path.is_file():
             raise OracleReportError(
@@ -613,72 +606,50 @@ def prepare_forecast_and_enqueue_job(
                 f"(should_cache={should_cache}, decision_source={decision_source!r})"
             )
 
-        enqueued = enqueue_oracle_job(
-            conn,
-            chain_id=cid,
-            deployment_id=dep,
-            audit_registry_address=audit_reg,
-            idempotency_key=idem_key,
-            forecast_id=job_forecast_id,
-            image_id=img_id,
-            model_sha256=actual_model_sha,
-            input_data_hash=input_data_hash_hex,
-            max_attempts=max_attempts,
-            report_hash=persisted_rep_hash,
-            input_path=_format_stored_artifact_path(in_path),
-            report_path=_format_stored_artifact_path(rep_path),
-        )
-        return PreparedForecastJob(
-            job=enqueued["job"],
-            forecast=existing_fc,
-            created=False,
-            input_payload=persisted_in_payload,
-            input_bytes=persisted_in_bytes,
-            input_data_hash_hex=str(existing_job_raw["input_data_hash"]),
-            report_payload=persisted_rep_payload,
-            report_bytes=persisted_rep_bytes,
-            report_hash_hex=persisted_rep_hash,
-        )
-
-    # Atomically persist immutable canonical input/report bytes BEFORE inserting/committing DB rows.
-    # If saving files fails, the surrounding DB transaction rolls back so no orphan job becomes claimable.
-    writer = artifact_writer_fn or write_immutable_artifacts
-    saved_in_path, saved_rep_path = writer(
-        oracle_artifacts_dir,
-        chain_id=cid,
-        deployment_id=dep,
-        idempotency_key=idem_key,
-        input_bytes=input_bytes,
-        report_bytes=report_bytes,
-    )
-
-    if reused_forecast_row is not None:
-        forecast_row = reused_forecast_row
+        # A repeat must return the original bytes, even if the new request was made later.
+        forecast_row = existing_fc
+        job_model_sha = actual_model_sha
+        returned_input_hash = str(existing_job_raw["input_data_hash"])
+        input_payload, input_bytes = persisted_in_payload, persisted_in_bytes
+        report_payload, report_bytes = persisted_rep_payload, persisted_rep_bytes
+        report_hash_hex = persisted_rep_hash
     else:
-        forecast_row = save_ml_forecast(
-            conn,
+        # Atomically persist immutable canonical input/report bytes BEFORE inserting/committing DB rows.
+        # If saving files fails, the surrounding DB transaction rolls back so no orphan job becomes claimable.
+        writer = artifact_writer_fn or write_immutable_artifacts
+        in_path, rep_path = writer(
+            oracle_artifacts_dir,
             chain_id=cid,
             deployment_id=dep,
-            registry_address=img_reg,
-            image_id=img_id,
-            model_sha256=actual_model_sha,
-            forecast_date=forecast_date,
-            period_start=period_start_dt,
-            period_end=period_end_dt,
-            mode=mode,
-            feature_source=feature_source,
-            dataset_image_id=resolved_ds_id,
-            features=features,
-            raw_prediction=float(pred_result["raw_prediction"]),
-            predicted_count=float(pred_result["prediction"]),
-            interval_low=float(pred_result["lower"]),
-            interval_high=float(pred_result["upper"]),
-            nominal_coverage=float(pred_result["nominal_coverage"]),
-            clipped_to_zero=bool(pred_result["clipped_to_zero"]),
-            shap_values=pred_result["shap_contributions"],
-            base_value=float(pred_result["shap_base_value"]),
-            should_cache=should_cache,
+            idempotency_key=idem_key,
+            input_bytes=input_bytes,
+            report_bytes=report_bytes,
         )
+
+        if reused_forecast_row is not None:
+            forecast_row = reused_forecast_row
+        else:
+            forecast_row = save_ml_forecast(
+                conn,
+                chain_id=cid,
+                deployment_id=dep,
+                registry_address=img_reg,
+                image_id=img_id,
+                model_sha256=actual_model_sha,
+                forecast_date=forecast_date,
+                period_start=period_start_dt,
+                period_end=period_end_dt,
+                mode=mode,
+                feature_source=feature_source,
+                dataset_image_id=resolved_ds_id,
+                features=features,
+                **forecast_values(pred_result),
+                should_cache=should_cache,
+            )
+
+        job_forecast_id = int(forecast_row["forecast_id"])
+        job_model_sha = forecaster.model_sha256
+        returned_input_hash = input_data_hash_hex
 
     enqueued = enqueue_oracle_job(
         conn,
@@ -686,22 +657,22 @@ def prepare_forecast_and_enqueue_job(
         deployment_id=dep,
         audit_registry_address=audit_reg,
         idempotency_key=idem_key,
-        forecast_id=int(forecast_row["forecast_id"]),
+        forecast_id=job_forecast_id,
         image_id=img_id,
-        model_sha256=forecaster.model_sha256,
+        model_sha256=job_model_sha,
         input_data_hash=input_data_hash_hex,
         max_attempts=max_attempts,
         report_hash=report_hash_hex,
-        input_path=_format_stored_artifact_path(saved_in_path),
-        report_path=_format_stored_artifact_path(saved_rep_path),
+        input_path=_format_stored_artifact_path(in_path),
+        report_path=_format_stored_artifact_path(rep_path),
     )
     return PreparedForecastJob(
         job=enqueued["job"],
         forecast=forecast_row,
-        created=bool(enqueued["created"]),
+        created=existing_job_raw is None and bool(enqueued["created"]),
         input_payload=input_payload,
         input_bytes=input_bytes,
-        input_data_hash_hex=input_data_hash_hex,
+        input_data_hash_hex=returned_input_hash,
         report_payload=report_payload,
         report_bytes=report_bytes,
         report_hash_hex=report_hash_hex,

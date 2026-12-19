@@ -274,28 +274,21 @@ def load_trusted_bundle(
         raise ModelIntegrityError("Trusted manifest root must be a JSON object")
     _validate_trusted_manifest(trusted)
 
-    manifest_path = _resolve_contained_path(
-        artifacts_dir, trusted["model_manifest_file"], label="model_manifest"
-    )
-    manifest_raw = _read_verified_bytes(
-        manifest_path, trusted["model_manifest_sha256"], label="model_manifest"
-    )
-    try:
-        model_manifest = json.loads(manifest_raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ModelIntegrityError(f"Malformed JSON in verified model_manifest: {exc}") from exc
-    model_entry = _validate_model_manifest(model_manifest, trusted)
+    def read_document(label: str, filename: str, expected_sha: str) -> Any:
+        path = _resolve_contained_path(artifacts_dir, filename, label=label)
+        raw = _read_verified_bytes(path, expected_sha, label=label)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ModelIntegrityError(f"Malformed JSON in verified {label}: {exc}") from exc
 
-    calibration_path = _resolve_contained_path(
-        artifacts_dir, trusted["calibration_file"], label="calibration"
+    model_manifest = read_document(
+        "model_manifest", trusted["model_manifest_file"], trusted["model_manifest_sha256"]
     )
-    calibration_raw = _read_verified_bytes(
-        calibration_path, trusted["calibration_sha256"], label="calibration"
+    model_entry = _validate_model_manifest(model_manifest, trusted)
+    calibration_doc = read_document(
+        "calibration", trusted["calibration_file"], trusted["calibration_sha256"]
     )
-    try:
-        calibration_doc = json.loads(calibration_raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ModelIntegrityError(f"Malformed JSON in verified calibration: {exc}") from exc
     model_calibration = _validate_calibration(calibration_doc, trusted)
 
     model_path = _resolve_contained_path(

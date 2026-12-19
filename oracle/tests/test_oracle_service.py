@@ -949,6 +949,41 @@ def test_live_runtime_vs_synthetic_demo_isolation_and_cold_start(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("failure", ["prediction", "report"])
+def test_failed_forecast_or_report_leaves_no_job_or_artifacts(
+    clean_db: str, verified_forecaster, tmp_path: Path, monkeypatch, failure: str
+) -> None:
+    _seed_pg_image(clean_db, image_id=1, dataset_image_id=783)
+    service = OracleService(
+        database_url=clean_db,
+        deployment_ctx=_make_fake_ctx(),
+        deployment_id=DEP_TEST,
+        oracle_address=HARDHAT_ORACLE_ADDRESS,
+        oracle_private_key=HARDHAT_ORACLE_KEY,
+        forecaster=verified_forecaster,
+        oracle_artifacts_dir=tmp_path,
+    )
+
+    def fail(*args, **kwargs):
+        raise RuntimeError(f"failed {failure}")
+
+    if failure == "prediction":
+        monkeypatch.setattr(verified_forecaster, "predict_one", fail)
+    else:
+        monkeypatch.setattr("oracle.preparation.build_report_payload", fail)
+
+    with pytest.raises(RuntimeError, match=f"failed {failure}"):
+        service.request_audit(
+            onchain_image_id=1, dataset_image_id=783, mode="synthetic_demo",
+            forecast_date=date(2026, 10, 5), should_cache=True, decision_source="operator_demo",
+        )
+    assert not list(tmp_path.rglob("*.json"))
+    with get_connection(clean_db) as conn, conn.cursor() as cur:
+        cur.execute("SELECT (SELECT count(*) FROM ml_forecasts) AS forecasts, "
+                    "(SELECT count(*) FROM oracle_jobs) AS jobs")
+        assert cur.fetchone() == {"forecasts": 0, "jobs": 0}
+
+
 def test_regression_artifact_save_failure_concurrent_request_and_decision_conflict(
     clean_db: str, verified_forecaster, tmp_path: Path
 ) -> None:

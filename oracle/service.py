@@ -35,7 +35,7 @@ from typing import Any
 
 from eth_account import Account
 from web3 import Web3
-from web3.exceptions import TimeExhausted, TransactionNotFound
+from web3.exceptions import TransactionNotFound
 from web3.logs import DISCARD
 
 from backend.blockchain_client import (
@@ -56,7 +56,7 @@ from backend.crypto_storage import (
     HEADER_AAD,
     MIN_ENCRYPTED_SIZE,
     save_cold_copy,
-    sha256_bytes,
+    check_sha256,
     verify_sha256,
 )
 from backend.db import (
@@ -91,7 +91,7 @@ from oracle.reports import (
     OracleReportError,
     build_audit_input,
     model_sha256_to_bytes32,
-    resolve_safe_artifact_path,
+    resolve_artifact_paths,
     validate_safe_deployment_id,
     verify_offchain_report_against_audit,
 )
@@ -136,6 +136,23 @@ class ProcessJobResult:
     model_registered: bool
     reconciled_existing: bool
     error: str | None = None
+
+
+def _error_result(updated: Mapping[str, Any]) -> ProcessJobResult:
+    """Expose the persisted job after either a retry or a terminal error."""
+    return ProcessJobResult(
+        job_id=int(updated["job_id"]),
+        status=str(updated["status"]),
+        audit_id=updated["audit_id"],
+        tx_hash=updated["tx_hash"],
+        tx_nonce=updated["tx_nonce"],
+        report_uri=updated["report_uri"],
+        report_hash=updated["report_hash"],
+        input_data_hash=str(updated["input_data_hash"]),
+        model_registered=False,
+        reconciled_existing=False,
+        error=str(updated["last_error"]),
+    )
 
 
 def derive_deployment_id_from_manifest(manifest_path: Path) -> str:
@@ -566,25 +583,12 @@ class OracleService:
     def _load_verified_immutable_artifacts(
         self,
         job: Mapping[str, Any],
-    ) -> tuple[Path, bytes, Path, bytes, str]:
+    ) -> tuple[Path, bytes, Path, bytes, str, dict[str, Any]]:
         """Load and strictly verify immutable on-disk input/report JSON bytes (no reconstruction)."""
-        idem_key = str(job["idempotency_key"])
-        stem = idem_key[:24]
-        in_path = resolve_safe_artifact_path(
-            self.oracle_artifacts_dir,
-            stored_path=job.get("input_path"),
-            chain_id=self.chain_id,
-            deployment_id=self.deployment_id,
-            default_filename=f"input_{stem}.json",
-            repo_root=REPO_ROOT,
-        )
-        rep_path = resolve_safe_artifact_path(
-            self.oracle_artifacts_dir,
-            stored_path=job.get("report_path"),
-            chain_id=self.chain_id,
-            deployment_id=self.deployment_id,
-            default_filename=f"report_{stem}.json",
-            repo_root=REPO_ROOT,
+        in_path, rep_path = resolve_artifact_paths(
+            self.oracle_artifacts_dir, chain_id=self.chain_id, deployment_id=self.deployment_id,
+            idempotency_key=str(job["idempotency_key"]),
+            input_path=job.get("input_path"), report_path=job.get("report_path"),
         )
         if not in_path.is_file() or not rep_path.is_file():
             raise OracleReportError(
@@ -598,13 +602,13 @@ class OracleService:
         if not verify_sha256(in_bytes, bytes.fromhex(expected_in_hash)):
             raise OracleReportError("On-disk input JSON SHA-256 does not match oracle_jobs.input_data_hash")
 
-        rep_hash_hex = sha256_bytes(rep_bytes).hex()
         expected_rep_hash = job.get("report_hash")
         if expected_rep_hash is None:
             raise OracleReportError(
                 f"Oracle job #{job['job_id']} is missing pre-committed report_hash; refusing unverified report"
             )
-        if not verify_sha256(rep_bytes, bytes.fromhex(str(expected_rep_hash))):
+        digest, matches = check_sha256(rep_bytes, bytes.fromhex(str(expected_rep_hash)))
+        if not matches:
             raise OracleReportError("On-disk report JSON SHA-256 does not match oracle_jobs.report_hash")
 
         report_obj = json.loads(rep_bytes.decode("utf-8"))
@@ -620,7 +624,7 @@ class OracleService:
         ):
             raise OracleReportError("On-disk report JSON contains invalid cachingDecision")
 
-        return in_path, in_bytes, rep_path, rep_bytes, rep_hash_hex
+        return in_path, in_bytes, rep_path, rep_bytes, digest.hex(), report_obj
 
     def _confirm_against_onchain_audit(
         self,
@@ -726,36 +730,7 @@ class OracleService:
                 consume_attempt=consume_attempt,
                 now=now,
             )
-        return ProcessJobResult(
-            job_id=int(updated["job_id"]),
-            status=str(updated["status"]),
-            audit_id=updated["audit_id"],
-            tx_hash=updated["tx_hash"],
-            tx_nonce=updated["tx_nonce"],
-            report_uri=updated["report_uri"],
-            report_hash=updated["report_hash"],
-            input_data_hash=str(updated["input_data_hash"]),
-            model_registered=False,
-            reconciled_existing=False,
-            error=str(updated["last_error"]),
-        )
-
-    def _defer_without_consuming_attempt(
-        self,
-        *,
-        job: Mapping[str, Any],
-        lease_token: str,
-        reason: str,
-        now: datetime,
-    ) -> ProcessJobResult:
-        """Release lease and reschedule without incrementing attempts (used when waiting for nonce)."""
-        return self._schedule_retry(
-            job=job,
-            lease_token=lease_token,
-            error_message=reason,
-            consume_attempt=False,
-            now=now,
-        )
+        return _error_result(updated)
 
     def resume_paused_jobs(
         self,
@@ -801,19 +776,7 @@ class OracleService:
                 tx_outcome_confirmed_reverted=tx_outcome_confirmed_reverted,
                 now=now,
             )
-        return ProcessJobResult(
-            job_id=int(updated["job_id"]),
-            status=str(updated["status"]),
-            audit_id=updated["audit_id"],
-            tx_hash=updated["tx_hash"],
-            tx_nonce=updated["tx_nonce"],
-            report_uri=updated["report_uri"],
-            report_hash=updated["report_hash"],
-            input_data_hash=str(updated["input_data_hash"]),
-            model_registered=False,
-            reconciled_existing=False,
-            error=str(updated["last_error"]),
-        )
+        return _error_result(updated)
 
     def process_next_job(
         self,
@@ -866,6 +829,22 @@ class OracleService:
         now: datetime,
     ) -> ProcessJobResult:
         lease_token = str(job["lease_token"])
+
+        # Both paths use the latest persisted row but retain the original claim and timestamp.
+        def retry(message: str, *, consume_attempt: bool = True) -> ProcessJobResult:
+            return self._schedule_retry(
+                job=job, lease_token=lease_token, now=now,
+                error_message=message, consume_attempt=consume_attempt,
+            )
+
+        def terminal(
+            message: str, *, status: str = "failed_permanent", reverted: bool = False
+        ) -> ProcessJobResult:
+            return self._mark_terminal(
+                job=job, lease_token=lease_token, now=now, status=status,
+                error_message=message, tx_outcome_confirmed_reverted=reverted,
+            )
+
         with get_connection(self.database_url) as conn:
             forecast = get_ml_forecast(
                 conn,
@@ -875,29 +854,17 @@ class OracleService:
                 registry_address=self.image_registry_address,
             )
         if forecast is None:
-            return self._mark_terminal(
-                job=job,
-                lease_token=lease_token,
-                status="failed_permanent",
-                error_message=f"Linked ml_forecasts row {job['forecast_id']} not found",
-                now=now,
-            )
+            return terminal(f"Linked ml_forecasts row {job['forecast_id']} not found")
 
         # Strictly load & SHA-256 verify immutable input & report bytes (never approximate).
         try:
-            in_path, in_bytes, rep_path, rep_bytes, rep_hash_hex = self._load_verified_immutable_artifacts(job)
+            in_path, in_bytes, rep_path, rep_bytes, rep_hash_hex, report_obj = (
+                self._load_verified_immutable_artifacts(job)
+            )
         except Exception as exc:
             if job["status"] == "submitted":
-                return self._schedule_retry(
-                    job=job, lease_token=lease_token, error_message=f"Artifact check error: {exc}", now=now
-                )
-            return self._mark_terminal(
-                job=job,
-                lease_token=lease_token,
-                status="failed_permanent",
-                error_message=f"Artifact integrity failure: {exc}",
-                now=now,
-            )
+                return retry(f"Artifact check error: {exc}")
+            return terminal(f"Artifact integrity failure: {exc}")
 
         # Stage 1: pending -> prepared (pin immutable report in IPFS and commit metadata).
         if job["status"] == "pending":
@@ -908,17 +875,9 @@ class OracleService:
                     raise OracleReportError("report_uri exceeds 256 UTF-8 bytes")
             except IpfsError as exc:
                 LOGGER.warning("Transient IPFS failure for job %s: %s", job["job_id"], exc)
-                return self._schedule_retry(
-                    job=job, lease_token=lease_token, error_message=f"IPFS error: {exc}", now=now
-                )
+                return retry(f"IPFS error: {exc}")
             except Exception as exc:
-                return self._mark_terminal(
-                    job=job,
-                    lease_token=lease_token,
-                    status="failed_permanent",
-                    error_message=f"Invalid IPFS report URI: {exc}",
-                    now=now,
-                )
+                return terminal(f"Invalid IPFS report URI: {exc}")
 
             with get_connection(self.database_url) as conn:
                 job = mark_oracle_job_prepared(
@@ -943,14 +902,43 @@ class OracleService:
         report_hash_bytes = bytes.fromhex(str(job["report_hash"]))
         report_uri = str(job["report_uri"])
 
+        def finish_receipt(receipt: Mapping[str, Any], tx_hash: str, source: str) -> ProcessJobResult:
+            """Validate a mined transaction, whether newly sent, found or rebroadcast."""
+            if int(receipt["status"]) != 1:
+                return terminal(
+                    f"{source} tx {tx_hash} reverted on-chain (receipt.status=0)", reverted=True
+                )
+            audit_id = _extract_verified_audit_from_receipt(
+                self.ctx, receipt, expected_tx_hash=tx_hash,
+                expected_audit_registry=self.audit_registry_address,
+                expected_image_id=int(job["image_id"]),
+                expected_report_hash=report_hash_bytes,
+            )
+            try:
+                chain_audit_id = self._get_audit_id(report_hash_bytes)
+            except Exception as exc:
+                stage = "rebroadcast" if source == "Rebroadcast" else "receipt"
+                return retry(f"RPC getAuditId verification error after {stage}: {exc}")
+            if chain_audit_id != audit_id:
+                if source == "Rebroadcast":
+                    raise OracleServiceError(
+                        f"Rebroadcast receipt auditId {audit_id} disagrees with getAuditId(reportHash)"
+                    )
+                reason = "disagrees with" if source == "Submitted" else "does not match"
+                raise OracleServiceError(
+                    f"Receipt auditId {audit_id} {reason} CacheAuditRegistry.getAuditId(reportHash)"
+                )
+            return self._confirm_against_onchain_audit(
+                job=job, lease_token=lease_token, audit_id=audit_id, tx_hash=tx_hash,
+                input_bytes=in_bytes, report_bytes=rep_bytes, report_uri=report_uri, now=now,
+            )
+
         # Stage 2: Always reconcile on-chain state BEFORE any new signing/broadcast!
         try:
             existing_audit_id = self._get_audit_id(report_hash_bytes)
         except Exception as exc:
             LOGGER.warning("Transient RPC error checking getAuditId for job %s: %s", job["job_id"], exc)
-            return self._schedule_retry(
-                job=job, lease_token=lease_token, error_message=f"RPC getAuditId error: {exc}", now=now
-            )
+            return retry(f"RPC getAuditId error: {exc}")
 
         if existing_audit_id > 0:
             # NEVER blindly trust job["tx_hash"]! Verify the ACTUAL AuditPublished event & receipt!
@@ -958,36 +946,20 @@ class OracleService:
                 actual_tx_hash = self._find_audit_tx(existing_audit_id)
             except Exception as exc:
                 LOGGER.warning("Transient RPC error querying AuditPublished logs for audit #%s: %s", existing_audit_id, exc)
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message=f"RPC AuditPublished log lookup error for audit #{existing_audit_id}: {exc}",
-                    now=now,
-                )
+                return retry(f"RPC AuditPublished log lookup error for audit #{existing_audit_id}: {exc}")
             if not actual_tx_hash:
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message=f"Audit #{existing_audit_id} exists on-chain but AuditPublished tx log not yet indexed",
-                    now=now,
+                return retry(
+                    f"Audit #{existing_audit_id} exists on-chain but AuditPublished tx log not yet indexed",
                 )
 
             try:
                 actual_receipt = self._get_receipt(actual_tx_hash)
             except Exception as exc:
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message=f"RPC get_receipt error for audit #{existing_audit_id} tx {actual_tx_hash}: {exc}",
-                    now=now,
+                return retry(
+                    f"RPC get_receipt error for audit #{existing_audit_id} tx {actual_tx_hash}: {exc}",
                 )
             if actual_receipt is None:
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message=f"Receipt not yet available for AuditPublished tx {actual_tx_hash}",
-                    now=now,
-                )
+                return retry(f"Receipt not yet available for AuditPublished tx {actual_tx_hash}")
 
             _extract_verified_audit_from_receipt(
                 self.ctx,
@@ -1008,36 +980,20 @@ class OracleService:
                     try:
                         submitted_receipt = self._get_receipt(persisted_tx_hash)
                     except Exception as exc:
-                        return self._schedule_retry(
-                            job=job,
-                            lease_token=lease_token,
-                            error_message=(
-                                f"Audit #{existing_audit_id} published by {actual_tx_hash} != persisted {persisted_tx_hash}; "
-                                f"RPC error inspecting persisted tx receipt: {exc}"
-                            ),
-                            now=now,
+                        return retry(
+                            f"Audit #{existing_audit_id} published by {actual_tx_hash} != persisted {persisted_tx_hash}; "
+                            f"RPC error inspecting persisted tx receipt: {exc}",
                         )
                     if submitted_receipt is not None and int(submitted_receipt.get("status", 0)) == 0:
-                        return self._mark_terminal(
-                            job=job,
-                            lease_token=lease_token,
-                            status="failed_permanent",
-                            error_message=(
-                                f"Persisted submitted tx {persisted_tx_hash} reverted on-chain; "
-                                f"audit #{existing_audit_id} was published by different tx {actual_tx_hash}"
-                            ),
-                            tx_outcome_confirmed_reverted=True,
-                            now=now,
+                        return terminal(
+                            f"Persisted submitted tx {persisted_tx_hash} reverted on-chain; "
+                            f"audit #{existing_audit_id} was published by different tx {actual_tx_hash}",
+                            reverted=True,
                         )
-                    return self._schedule_retry(
-                        job=job,
-                        lease_token=lease_token,
-                        error_message=(
-                            f"Tx hash mismatch: persisted submitted tx_hash ({persisted_tx_hash}) does not match "
-                            f"actual AuditPublished tx ({actual_tx_hash}) for audit #{existing_audit_id}; "
-                            "refusing to confirm with unverified tx_hash"
-                        ),
-                        now=now,
+                    return retry(
+                        f"Tx hash mismatch: persisted submitted tx_hash ({persisted_tx_hash}) does not match "
+                        f"actual AuditPublished tx ({actual_tx_hash}) for audit #{existing_audit_id}; "
+                        "refusing to confirm with unverified tx_hash",
                     )
                 confirmed_tx_hash = persisted_tx_hash
             else:
@@ -1059,90 +1015,32 @@ class OracleService:
         if job["status"] == "submitted":
             tx_hash = str(job["tx_hash"])
             if not job.get("signed_raw_tx_hex"):
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message="Submitted job lacks signed_raw_tx_hex; awaiting manual reconciliation",
-                    now=now,
-                )
+                return retry("Submitted job lacks signed_raw_tx_hex; awaiting manual reconciliation")
             raw_tx_bytes = _verify_persisted_raw_tx_hash(tx_hash, str(job["signed_raw_tx_hex"]))
 
             try:
                 receipt = self._get_receipt(tx_hash)
             except Exception as exc:
-                return self._schedule_retry(
-                    job=job, lease_token=lease_token, error_message=f"RPC get_receipt error: {exc}", now=now
-                )
+                return retry(f"RPC get_receipt error: {exc}")
 
             if receipt is not None:
-                if int(receipt["status"]) == 1:
-                    audit_id = _extract_verified_audit_from_receipt(
-                        self.ctx,
-                        receipt,
-                        expected_tx_hash=tx_hash,
-                        expected_audit_registry=self.audit_registry_address,
-                        expected_image_id=int(job["image_id"]),
-                        expected_report_hash=report_hash_bytes,
-                    )
-                    try:
-                        chain_audit_id = self._get_audit_id(report_hash_bytes)
-                    except Exception as exc:
-                        return self._schedule_retry(
-                            job=job,
-                            lease_token=lease_token,
-                            error_message=f"RPC getAuditId verification error after receipt: {exc}",
-                            now=now,
-                        )
-                    if chain_audit_id != audit_id:
-                        raise OracleServiceError(
-                            f"Receipt auditId {audit_id} disagrees with CacheAuditRegistry.getAuditId(reportHash)"
-                        )
-                    return self._confirm_against_onchain_audit(
-                        job=job,
-                        lease_token=lease_token,
-                        audit_id=audit_id,
-                        tx_hash=tx_hash,
-                        input_bytes=in_bytes,
-                        report_bytes=rep_bytes,
-                        report_uri=report_uri,
-                        now=now,
-                    )
-                return self._mark_terminal(
-                    job=job,
-                    lease_token=lease_token,
-                    status="failed_permanent",
-                    error_message=f"Submitted tx {tx_hash} reverted on-chain (receipt.status=0)",
-                    tx_outcome_confirmed_reverted=True,
-                    now=now,
-                )
+                return finish_receipt(receipt, tx_hash, "Submitted")
 
             # No receipt yet: check if tx is already pending in mempool.
             try:
                 pending_tx = self._get_tx(tx_hash)
             except Exception as exc:
-                return self._schedule_retry(
-                    job=job, lease_token=lease_token, error_message=f"RPC get_tx error: {exc}", now=now
-                )
+                return retry(f"RPC get_tx error: {exc}")
 
             if pending_tx is not None:
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message=f"Submitted tx {tx_hash} still pending in mempool",
-                    now=now,
-                )
+                return retry(f"Submitted tx {tx_hash} still pending in mempool")
 
             # Crash window recovery: DB committed signed_raw_tx_hex before broadcast reached node.
             # Rebroadcast the EXACT SAME immutable signed transaction (never a new nonce!).
             try:
                 if self._is_paused():
                     # Keep status='submitted' so job is never lost on pause!
-                    return self._schedule_retry(
-                        job=job,
-                        lease_token=lease_token,
-                        error_message="CacheAuditRegistry is paused; deferring rebroadcast of submitted tx",
-                        now=now,
-                    )
+                    return retry("CacheAuditRegistry is paused; deferring rebroadcast of submitted tx")
                 sent_hash = self._broadcast(raw_tx_bytes)
                 if sent_hash.lower() != tx_hash.lower():
                     raise OracleServiceError(
@@ -1150,53 +1048,9 @@ class OracleService:
                     )
                 receipt = self._wait_receipt(tx_hash, self.receipt_wait_seconds)
             except Exception as exc:
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message=f"RPC rebroadcast/receipt error (outcome unknown): {exc}",
-                    now=now,
-                )
+                return retry(f"RPC rebroadcast/receipt error (outcome unknown): {exc}")
 
-            if int(receipt["status"]) != 1:
-                return self._mark_terminal(
-                    job=job,
-                    lease_token=lease_token,
-                    status="failed_permanent",
-                    error_message=f"Rebroadcast tx {tx_hash} reverted on-chain (receipt.status=0)",
-                    tx_outcome_confirmed_reverted=True,
-                    now=now,
-                )
-            audit_id = _extract_verified_audit_from_receipt(
-                self.ctx,
-                receipt,
-                expected_tx_hash=tx_hash,
-                expected_audit_registry=self.audit_registry_address,
-                expected_image_id=int(job["image_id"]),
-                expected_report_hash=report_hash_bytes,
-            )
-            try:
-                chain_audit_id = self._get_audit_id(report_hash_bytes)
-            except Exception as exc:
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message=f"RPC getAuditId verification error after rebroadcast: {exc}",
-                    now=now,
-                )
-            if chain_audit_id != audit_id:
-                raise OracleServiceError(
-                    f"Rebroadcast receipt auditId {audit_id} disagrees with getAuditId(reportHash)"
-                )
-            return self._confirm_against_onchain_audit(
-                job=job,
-                lease_token=lease_token,
-                audit_id=audit_id,
-                tx_hash=tx_hash,
-                input_bytes=in_bytes,
-                report_bytes=rep_bytes,
-                report_uri=report_uri,
-                now=now,
-            )
+            return finish_receipt(receipt, tx_hash, "Rebroadcast")
 
         # Stage 4: prepared -> cross-process advisory lock -> sign locally -> COMMIT submitted -> broadcast.
         with self._signer_advisory_lock():
@@ -1213,48 +1067,23 @@ class OracleService:
                 ]
             if in_flight:
                 # Waiting for another submitted tx MUST NOT consume attempts or trigger failed_permanent!
-                return self._defer_without_consuming_attempt(
-                    job=job,
-                    lease_token=lease_token,
-                    reason=(
-                        f"Deferring nonce allocation while job {in_flight[0]['job_id']} "
-                        "has an unconfirmed submitted tx in flight"
-                    ),
-                    now=now,
+                return retry(
+                    f"Deferring nonce allocation while job {in_flight[0]['job_id']} "
+                    "has an unconfirmed submitted tx in flight",
+                    consume_attempt=False,
                 )
 
             # Check on-chain preconditions distinctly (pause vs missing ORACLE_ROLE vs missing image).
             try:
                 if self._is_paused():
-                    return self._mark_terminal(
-                        job=job,
-                        lease_token=lease_token,
-                        status="blocked_paused",
-                        error_message="CacheAuditRegistry is paused",
-                        now=now,
-                    )
+                    return terminal("CacheAuditRegistry is paused", status="blocked_paused")
                 if not self._check_oracle_role(self.oracle_address):
-                    return self._mark_terminal(
-                        job=job,
-                        lease_token=lease_token,
-                        status="failed_permanent",
-                        error_message=f"Oracle account {self.oracle_address} is not active ORACLE_ROLE",
-                        now=now,
-                    )
+                    return terminal(f"Oracle account {self.oracle_address} is not active ORACLE_ROLE")
                 if not self._image_exists(int(job["image_id"])):
-                    return self._mark_terminal(
-                        job=job,
-                        lease_token=lease_token,
-                        status="failed_permanent",
-                        error_message=f"Image {job['image_id']} does not exist in ImageRegistry",
-                        now=now,
-                    )
+                    return terminal(f"Image {job['image_id']} does not exist in ImageRegistry")
             except Exception as exc:
-                return self._schedule_retry(
-                    job=job, lease_token=lease_token, error_message=f"RPC pre-check error: {exc}", now=now
-                )
+                return retry(f"RPC pre-check error: {exc}")
 
-            report_obj = json.loads(rep_bytes.decode("utf-8"))
             audit_input = build_audit_input(
                 image_id=int(job["image_id"]),
                 model_sha256=str(job["model_sha256"]),
@@ -1273,24 +1102,13 @@ class OracleService:
             except Exception as exc:
                 err_name = _decode_custom_error_name(self.ctx.cache_audit_registry.abi, exc)
                 if err_name == "EnforcedPause":
-                    return self._mark_terminal(
-                        job=job,
-                        lease_token=lease_token,
+                    return terminal(
+                        "CacheAuditRegistry reverted with EnforcedPause during gas estimation",
                         status="blocked_paused",
-                        error_message="CacheAuditRegistry reverted with EnforcedPause during gas estimation",
-                        now=now,
                     )
                 if err_name in {"AccessControlUnauthorizedAccount", "InvalidReport"}:
-                    return self._mark_terminal(
-                        job=job,
-                        lease_token=lease_token,
-                        status="failed_permanent",
-                        error_message=f"Contract pre-flight rejected with {err_name}: {exc}",
-                        now=now,
-                    )
-                return self._schedule_retry(
-                    job=job, lease_token=lease_token, error_message=f"RPC sign/estimate error: {exc}", now=now
-                )
+                    return terminal(f"Contract pre-flight rejected with {err_name}: {exc}")
+                return retry(f"RPC sign/estimate error: {exc}")
 
             # Step 9: Persist (tx_hash, tx_nonce, signed_raw_tx_hex, status='submitted') and COMMIT BEFORE broadcast!
             with get_connection(self.database_url) as conn:
@@ -1319,66 +1137,15 @@ class OracleService:
             except Exception as exc:
                 # Outcome is UNKNOWN (tx may have reached node despite RPC drop): keep 'submitted'!
                 LOGGER.warning("Broadcast error for job %s (tx_hash=%s): %s", job["job_id"], signed_tx.tx_hash, exc)
-                return self._schedule_retry(
-                    job=job,
-                    lease_token=lease_token,
-                    error_message=f"RPC broadcast error (outcome unknown): {exc}",
-                    now=now,
-                )
+                return retry(f"RPC broadcast error (outcome unknown): {exc}")
 
         # Step 11-13: Wait for receipt, verify event + getAuditId + 11 AuditRecord fields + isModelRegistered.
         try:
             receipt = self._wait_receipt(signed_tx.tx_hash, self.receipt_wait_seconds)
-        except (TimeExhausted, Exception) as exc:
-            return self._schedule_retry(
-                job=job,
-                lease_token=lease_token,
-                error_message=f"Receipt wait failed (tx_hash={signed_tx.tx_hash}, outcome unknown): {exc}",
-                now=now,
-            )
-
-        if int(receipt["status"]) != 1:
-            return self._mark_terminal(
-                job=job,
-                lease_token=lease_token,
-                status="failed_permanent",
-                error_message=f"Published tx {signed_tx.tx_hash} reverted on-chain (receipt.status=0)",
-                tx_outcome_confirmed_reverted=True,
-                now=now,
-            )
-
-        audit_id = _extract_verified_audit_from_receipt(
-            self.ctx,
-            receipt,
-            expected_tx_hash=signed_tx.tx_hash,
-            expected_audit_registry=self.audit_registry_address,
-            expected_image_id=int(job["image_id"]),
-            expected_report_hash=report_hash_bytes,
-        )
-        try:
-            chain_audit_id = self._get_audit_id(report_hash_bytes)
         except Exception as exc:
-            return self._schedule_retry(
-                job=job,
-                lease_token=lease_token,
-                error_message=f"RPC getAuditId verification error after receipt: {exc}",
-                now=now,
-            )
-        if chain_audit_id != audit_id:
-            raise OracleServiceError(
-                f"Receipt auditId {audit_id} does not match CacheAuditRegistry.getAuditId(reportHash)"
-            )
+            return retry(f"Receipt wait failed (tx_hash={signed_tx.tx_hash}, outcome unknown): {exc}")
 
-        return self._confirm_against_onchain_audit(
-            job=job,
-            lease_token=lease_token,
-            audit_id=audit_id,
-            tx_hash=signed_tx.tx_hash,
-            input_bytes=in_bytes,
-            report_bytes=rep_bytes,
-            report_uri=report_uri,
-            now=now,
-        )
+        return finish_receipt(receipt, signed_tx.tx_hash, "Published")
 
 
 def _resolve_scoped_cold_dir(cold_root: Path, *, chain_id: int, deployment_id: str) -> Path:

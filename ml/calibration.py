@@ -38,7 +38,11 @@ STRATUM_DEFINITIONS: dict[str, str] = {
 
 def assign_stratum_ids(y_pred: ArrayLike) -> np.ndarray:
     """Assign each non-negative prediction to pre-registered demand stratum S0/S1/S2."""
-    preds = postprocess_predictions(y_pred)
+    return _strata_for_predictions(postprocess_predictions(y_pred))
+
+
+def _strata_for_predictions(preds: np.ndarray) -> np.ndarray:
+    """Classify already validated, non-negative counts without clipping again."""
     strata = np.empty(preds.shape, dtype=object)
     strata[preds < 0.5] = "S0"
     strata[(preds >= 0.5) & (preds < 5.0)] = "S1"
@@ -85,7 +89,7 @@ def calibrate_stratified_residuals(
         raise ValueError(f"min_stratum_size must be >= 1, got {min_stratum_size}")
 
     residuals = np.abs(yt - yp)
-    stratum_ids = assign_stratum_ids(yp)
+    stratum_ids = _strata_for_predictions(yp)
 
     global_q, global_k = order_statistic_quantile(residuals, nominal_coverage=nominal_coverage)
     global_n = int(residuals.size)
@@ -150,8 +154,15 @@ def apply_prediction_intervals(
     calibration: dict[str, Any],
 ) -> tuple[np.ndarray, np.ndarray]:
     """Apply frozen VAL_CAL quantiles to produce non-negative [lower, upper] bounds."""
-    preds = postprocess_predictions(y_pred)
-    stratum_ids = assign_stratum_ids(preds)
+    _, lower, upper = intervals_with_strata(postprocess_predictions(y_pred), calibration)
+    return lower, upper
+
+
+def intervals_with_strata(
+    preds: np.ndarray, calibration: dict[str, Any]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Use the same stratum for the reported label and radius of each postprocessed prediction."""
+    stratum_ids = _strata_for_predictions(preds)
     strata = calibration["strata"]
 
     radii = np.empty(preds.shape, dtype=np.float64)
@@ -160,7 +171,7 @@ def apply_prediction_intervals(
 
     lower = np.maximum(0.0, preds - radii)
     upper = preds + radii
-    return lower, upper
+    return stratum_ids, lower, upper
 
 
 def evaluate_intervals(
@@ -186,7 +197,7 @@ def evaluate_intervals(
     overall_picp = float(np.mean(inside))
     overall_mpiw = float(np.mean(widths))
 
-    stratum_ids = assign_stratum_ids(yp)
+    stratum_ids = _strata_for_predictions(yp)
     by_stratum: dict[str, dict[str, Any]] = {}
     for name in STRATUM_ORDER:
         mask = stratum_ids == name

@@ -1191,6 +1191,20 @@ def build_live_ml_features(
 # ---------------------------------------------------------------------------
 
 
+def forecast_values(prediction: Mapping[str, Any]) -> dict[str, Any]:
+    """Map one full inference result to the numeric and SHAP fields of save_ml_forecast."""
+    return {
+        "raw_prediction": float(prediction["raw_prediction"]),
+        "predicted_count": float(prediction["prediction"]),
+        "interval_low": float(prediction["lower"]),
+        "interval_high": float(prediction["upper"]),
+        "nominal_coverage": float(prediction["nominal_coverage"]),
+        "clipped_to_zero": bool(prediction["clipped_to_zero"]),
+        "shap_values": prediction["shap_contributions"],
+        "base_value": float(prediction["shap_base_value"]),
+    }
+
+
 def save_ml_forecast(
     conn: psycopg.Connection,
     *,

@@ -17,14 +17,14 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
 
-from backend.crypto_storage import sha256_bytes, verify_sha256
+from backend.crypto_storage import verify_sha256
 from backend.db.queries import (
     UINT64_MAX,
     normalize_eth_address,
     normalize_sha256_hex,
     normalize_uint256,
 )
-from ml.config import FEATURE_COLUMNS
+from ml.config import FEATURE_COLUMNS, REPO_ROOT
 from ml.inference import SHAP_ADDITIVITY_TOL
 
 ORACLE_REPORT_SCHEMA_VERSION = "2.0"
@@ -346,12 +346,8 @@ def write_immutable_artifacts(
     for the same idempotency_key succeed iff their bytes are bit-for-bit identical.
     """
     idem = normalize_sha256_hex(idempotency_key, "idempotency_key")
-    stem = idem[:24]
-    input_path = _safe_scoped_artifact_path(
-        base_dir, chain_id=chain_id, deployment_id=deployment_id, filename=f"input_{stem}.json"
-    )
-    report_path = _safe_scoped_artifact_path(
-        base_dir, chain_id=chain_id, deployment_id=deployment_id, filename=f"report_{stem}.json"
+    input_path, report_path = resolve_artifact_paths(
+        base_dir, chain_id=chain_id, deployment_id=deployment_id, idempotency_key=idem
     )
     input_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -391,6 +387,29 @@ def resolve_safe_artifact_path(
             f"Stored oracle artifact path escapes oracle_artifacts_dir: {stored_path!r}"
         )
     return candidate
+
+
+def resolve_artifact_paths(
+    base_dir: Path,
+    *,
+    chain_id: int,
+    deployment_id: str,
+    idempotency_key: str,
+    input_path: str | None = None,
+    report_path: str | None = None,
+) -> tuple[Path, Path]:
+    """Resolve the same scoped input/report pair for writes, repeats and recovery."""
+    stem = idempotency_key[:24]
+    return (
+        resolve_safe_artifact_path(
+            base_dir, stored_path=input_path, chain_id=chain_id, deployment_id=deployment_id,
+            default_filename=f"input_{stem}.json", repo_root=REPO_ROOT,
+        ),
+        resolve_safe_artifact_path(
+            base_dir, stored_path=report_path, chain_id=chain_id, deployment_id=deployment_id,
+            default_filename=f"report_{stem}.json", repo_root=REPO_ROOT,
+        ),
+    )
 
 
 def build_audit_input(
@@ -503,7 +522,7 @@ def verify_offchain_report_against_audit(
 
     return {
         "verified": True,
-        "report_sha256": sha256_bytes(report_bytes).hex(),
+        "report_sha256": onchain_report_hash.hex(),
         "input_sha256": onchain_input_hash.hex(),
         "audit_id": int(onchain_audit["audit_id"]),
         "model_sha256": expected_model_b32.hex(),

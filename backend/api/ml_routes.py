@@ -35,7 +35,7 @@ from backend.db import (
     list_ml_forecasts,
     save_ml_forecast,
 )
-from backend.db.queries import ensure_utc_date, normalize_uint256
+from backend.db.queries import ensure_utc_date, forecast_values, normalize_uint256
 from ml.calibration import assign_stratum_ids
 from ml.inference import DemandForecaster, FeatureValidationError, SHAP_ADDITIVITY_TOL, features_equal, validate_feature_record
 from oracle.preparation import (
@@ -546,14 +546,7 @@ def build_ml_router(
                 feature_source=feature_source,
                 dataset_image_id=effective_dataset_id,
                 features=features,
-                raw_prediction=float(pred["raw_prediction"]),
-                predicted_count=float(pred["prediction"]),
-                interval_low=float(pred["lower"]),
-                interval_high=float(pred["upper"]),
-                nominal_coverage=float(pred["nominal_coverage"]),
-                clipped_to_zero=bool(pred["clipped_to_zero"]),
-                shap_values=pred["shap_contributions"],
-                base_value=float(pred["shap_base_value"]),
+                **forecast_values(pred),
                 should_cache=None,
             )
 
