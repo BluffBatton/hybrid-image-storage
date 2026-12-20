@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+image_*.key
 runtime/
 materials/
 /evidence/norton-metamask/
