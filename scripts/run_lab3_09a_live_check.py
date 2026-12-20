@@ -112,11 +112,10 @@ def _probe_live_api(base_url: str, *, buyer_key: str, oracle_key: str) -> dict[s
         assert "/api/health" in openapi_spec["paths"]
         assert "/api/auth/me" in openapi_spec["paths"]
 
-        # 3. GET /api/auth/me without token -> 401
         unauth_me = client.get("/api/auth/me")
         assert unauth_me.status_code == 401
 
-        # 4. Regular Hardhat user (buyer): nonce -> EIP-191 sign -> verify -> /api/auth/me -> replay 401
+        # A buyer can sign in, but cannot replay the nonce.
         nonce_u = client.get("/api/auth/nonce", params={"address": buyer_acct.address})
         assert nonce_u.status_code == 200
         ndata_u = nonce_u.json()
@@ -144,7 +143,7 @@ def _probe_live_api(base_url: str, *, buyer_key: str, oracle_key: str) -> dict[s
         )
         assert replay_u.status_code == 401 and replay_u.json()["code"] == "nonce_reused"
 
-        # 5. On-chain ORACLE_ROLE Hardhat account: nonce -> sign -> verify -> /api/auth/me (is_operator=True)
+        # An account with the on-chain ORACLE_ROLE signs in as an operator.
         nonce_o = client.get("/api/auth/nonce", params={"address": oracle_acct.address})
         assert nonce_o.status_code == 200
         ndata_o = nonce_o.json()

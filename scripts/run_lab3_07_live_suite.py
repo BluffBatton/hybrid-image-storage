@@ -230,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
             label="seed_demo",
         )
 
-        # 2) Run reproducible CLI demo TWICE (publish + idempotent repeat)
+        # Run the same CLI request twice to verify idempotency.
         cli_cmd = [
             python_exe,
             "-m",

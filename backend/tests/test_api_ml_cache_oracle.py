@@ -4,7 +4,7 @@ Uses:
 - Real isolated PostgreSQL 18 test database (TEST_DATABASE_URL / image_storage_test).
 - Real verified frozen LightGBM lgbm_11 DemandForecaster + real TreeSHAP + real VAL_CAL intervals.
 - Real RAMCache, Cache Planner, Strategy Simulator (LAB3-08R), and OracleService state machine.
-- Real FastAPI TestClient over all 22 OpenAPI routes with live fail-closed Operator RBAC.
+- FastAPI TestClient covering ML, cache, oracle and audit routes with fail-closed Operator RBAC.
 """
 
 from __future__ import annotations
@@ -458,7 +458,7 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
         assert abs(lgbm_row["test_mae"] - 0.582353983) < 1e-6
         assert abs(lgbm_row["test_mae_improvement_vs_baseline_pct"] - 30.689826) < 1e-4
 
-        # 2) POST /api/ml/predict (synthetic_demo, VAL_SELECT) -> persisted forecast + 80% interval + exact SHAP!
+        # VAL_SELECT predictions persist the forecast, 80% interval and SHAP values.
         r_demo = client.post(
             "/api/ml/predict",
             headers=op_hdr,
@@ -484,7 +484,7 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
         assert r_demo_default.json()["dataset_image_id"] == 783
         assert r_demo_default.json()["forecast_id"] == fd["forecast_id"]
 
-        # 3) POST /api/ml/predict (live_runtime) isolated from synthetic_demo!
+        # Live forecasts must stay isolated from synthetic demo data.
         today_utc = datetime.now(timezone.utc).date()
         r_live = client.post(
             "/api/ml/predict",
@@ -511,7 +511,7 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
             json={"image_id": 1, "mode": "live_runtime", "forecast_date": (today_utc + timedelta(days=2)).isoformat()},
         ).status_code == 400
 
-        # 4) Anomalous feature inputs rejected cleanly (negative, weekday=9, bool, extra key)!
+        # Reject invalid values, booleans and extra feature keys.
         for bad_feat in (
             {"lag1": -1, "lag2": 0, "lag7": 0, "mean7": 0.0, "weekday": 1},
             {"lag1": 1, "lag2": 0, "lag7": 0, "mean7": 0.5, "weekday": 9},
@@ -547,7 +547,7 @@ def test_ml_models_predictions_shap_anomalies_mode_and_deployment_isolation(
             assert other_client.get("/api/ml/predictions").json()["total_returned"] == 0
             assert other_client.get("/api/ml/predictions/1").status_code == 404
 
-        # 6) Mismatched/tampered model SHA-256 -> fail-closed 503!
+        # A model hash mismatch must fail closed.
         orig_forecaster = app_main.state.hybrid.forecaster
         tampered = SimpleNamespace(model_sha256="0" * 64)
         app_main.state.hybrid.forecaster = tampered
@@ -841,7 +841,7 @@ def test_oracle_publish_idempotency_recovery_audit_tamper_and_operator_rbac(
     owner_hdr = _auth_hdr(owner_user.address, cfg)
 
     with TestClient(app) as client:
-        # 1) OpenAPI contains all 22 routes (LAB3-09A + 09B + 09C)!
+        # 1) Check the ML, cache, oracle and audit paths in OpenAPI.
         spec = client.get("/openapi.json").json()
         for expected_path in (
             "/api/ml/models",

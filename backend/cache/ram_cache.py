@@ -589,7 +589,7 @@ def retrieve_image_with_cache(
     t_start = time.perf_counter()
     image_id = cache_key.image_id
 
-    # 1. Fail-closed authorization check BEFORE reading RAM cache or any storage layer!
+    # Fail closed before any storage read, including RAM hits.
     try:
         allowed = bool(has_access_fn(image_id, user_address))
     except Exception as exc:
@@ -599,7 +599,7 @@ def retrieve_image_with_cache(
     if not allowed:
         raise AccessDeniedError(f"User {user_address} does not have active access to image {image_id}")
 
-    # 2. Read authoritative on-chain record (CID + originalHash).
+    # The on-chain record is authoritative for the CID and original hash.
     record = get_record_fn(image_id)
     cid = str(record["cid"])
     expected_hash = bytes(record["original_hash"])
@@ -609,7 +609,7 @@ def retrieve_image_with_cache(
     if cached_encrypted is not None:
         return _verify_and_decrypt_cached(cache, cache_key, cached_encrypted, aes_key, expected_hash, t_start)
 
-    # 4. Cache miss: coordinate single-flight per CacheKey so concurrent callers coalesce on one fetch.
+    # Coalesce concurrent misses for the same CacheKey into one fetch.
     reservation: CacheReservation | None = None
     unreserved_flight_ev: threading.Event | None = None
     bypass_cache_oversize = False
@@ -679,7 +679,7 @@ def retrieve_image_with_cache(
                 f"got 0x{computed_hash.hex()}"
             )
 
-        # 5. Populate RAM cache ONLY after authenticated decryption + SHA-256 verification succeeded!
+        # Cache only authenticated ciphertext whose plaintext passed SHA-256 verification.
         cached_after = False
         if reservation is not None:
             if len(encrypted_bytes) == reservation.reserved_bytes:

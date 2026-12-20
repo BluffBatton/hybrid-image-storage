@@ -325,7 +325,7 @@ def test_app_startup_and_openapi_schema_and_docs_valid(
         assert docs_resp.status_code == 200
         assert "swagger-ui" in docs_resp.text.lower()
 
-        # 3) CORS restricts to configured Vite origin and rejects arbitrary origin.
+        # Allow only the configured Vite origin.
         cors_ok = client.options(
             "/api/health",
             headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"},
@@ -475,7 +475,7 @@ def test_wallet_auth_full_flow_wrong_signer_expiry_and_replay_protection(
         bad_addr = client.get("/api/auth/nonce", params={"address": "0x1234"})
         assert bad_addr.status_code in (400, 422)
 
-        # 2) Valid nonce generation (5-min TTL, canonical Sign-In message, persisted in auth_nonces).
+        # Check the canonical sign-in message and five-minute nonce lifetime.
         nonce_resp = client.get("/api/auth/nonce", params={"address": user_acct.address})
         assert nonce_resp.status_code == 200
         ndata = nonce_resp.json()
@@ -489,7 +489,7 @@ def test_wallet_auth_full_flow_wrong_signer_expiry_and_replay_protection(
         expires_dt = datetime.fromisoformat(ndata["expires_at"].replace("Z", "+00:00"))
         assert int((expires_dt - issued_dt).total_seconds()) == 300
 
-        # 3) Signature by ANOTHER wallet is rejected (401) AND does NOT consume the rightful user's nonce!
+        # A wrong signature must leave the nonce usable by its owner.
         wrong_sig = _sign_message(other_acct, ndata["message"])
         wrong_resp = client.post(
             "/api/auth/verify",
@@ -512,7 +512,7 @@ def test_wallet_auth_full_flow_wrong_signer_expiry_and_replay_protection(
         assert vdata["has_owned_images"] is False
         token = vdata["access_token"]
 
-        # 5) Reusing the SAME nonce is rejected (401 nonce_reused) against real PostgreSQL!
+        # PostgreSQL must reject replay of the consumed nonce.
         replay_resp = client.post(
             "/api/auth/verify",
             json={"address": user_acct.address, "signature": valid_sig, "nonce": ndata["nonce"]},
@@ -529,7 +529,7 @@ def test_wallet_auth_full_flow_wrong_signer_expiry_and_replay_protection(
         assert client.get("/api/auth/me").status_code == 401
         assert client.get("/api/auth/me", headers={"Authorization": "Basic abc"}).status_code == 401
 
-        # 7) Expired nonce in real PostgreSQL is rejected (401 nonce_expired)!
+        # An expired nonce must fail even with a valid signature.
         expired_nonce = secrets.token_hex(24)
         old_created = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=10)
         old_expires = old_created + timedelta(minutes=5)

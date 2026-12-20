@@ -581,7 +581,6 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
         )
         assert r_txt.status_code == 415 and r_txt.json()["code"] == "unsupported_image_format"
 
-        # 2) Unsupported real image format (GIF) -> 415
         r_gif = client.post(
             "/api/images/prepare",
             headers=headers,
@@ -589,7 +588,7 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
         )
         assert r_gif.status_code == 415 and r_gif.json()["code"] == "unsupported_image_format"
 
-        # 3) Valid PNG bytes with spoofed/mismatched MIME type (claims image/jpeg) -> 400
+        # The bytes are valid PNG, but the client declares JPEG.
         r_spoof = client.post(
             "/api/images/prepare",
             headers=headers,
@@ -597,7 +596,6 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
         )
         assert r_spoof.status_code == 400 and r_spoof.json()["code"] == "mime_type_mismatch"
 
-        # 4) Corrupted/truncated PNG -> 400
         r_corrupt = client.post(
             "/api/images/prepare",
             headers=headers,
@@ -605,7 +603,7 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
         )
         assert r_corrupt.status_code == 400 and r_corrupt.json()["code"] == "corrupted_image"
 
-        # 5) Oversize file (> MAX_UPLOAD_BYTES) rejected cleanly via ASGI limiter & bounded chunked reader -> 413
+        # Exercise both the ASGI limit and the bounded upload reader.
         monkeypatch.setattr(images_mod, "MAX_UPLOAD_BYTES", 1024)
         monkeypatch.setattr(images_mod, "MAX_MULTIPART_OVERHEAD_BYTES", 512)
         big_payload = valid_png + (b"\x00" * 2048)
@@ -615,14 +613,14 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
             files={"file": ("huge.png", big_payload, "image/png")},
         )
         assert r_big.status_code == 413 and r_big.json()["code"] == "file_too_large"
-        # Oversized Content-Length header is rejected immediately by ASGI middleware BEFORE body parsing!
+        # Reject an oversized Content-Length before parsing the body.
         r_cl = client.post(
             "/api/images/prepare",
             headers={**headers, "Content-Length": str(50 * 1024 * 1024)},
             content=b"small",
         )
         assert r_cl.status_code == 413 and r_cl.json()["code"] == "file_too_large"
-        # Oversized chunked stream (no Content-Length) is rejected mid-stream by ASGI middleware -> 413!
+        # Without Content-Length, enforce the limit while streaming.
         def _chunked_oversize():
             for _ in range(10):
                 yield b"x" * 512
@@ -636,7 +634,7 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
         monkeypatch.setattr(images_mod, "MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
         monkeypatch.setattr(images_mod, "MAX_MULTIPART_OVERHEAD_BYTES", 256 * 1024)
 
-        # 6) Excessive pixels / decompression-bomb guard -> 400
+        # Exercise the decompression-bomb guard independently of file size.
         monkeypatch.setattr(images_mod, "MAX_IMAGE_PIXELS", 100)
         too_many_px = _make_pillow_image_bytes("PNG", width=20, height=20)  # 400 px > 100
         r_bomb = client.post(
@@ -646,7 +644,6 @@ def test_prepare_rejects_unsupported_spoofed_mime_corrupted_oversize_and_pixel_b
         )
         assert r_bomb.status_code == 400 and r_bomb.json()["code"] == "image_too_many_pixels"
 
-        # Nothing leaked into IPFS on any rejected upload!
         assert len(ipfs.store) == 0
 
 

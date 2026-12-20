@@ -174,18 +174,9 @@ docker ps --filter "name=hybrid-storage-postgres"
 
 Реальний request-driven сервіс-оракул (`oracle/{reports,preparation,service}.py`) працює **виключно на локальній Hardhat Network (`chainId=31337`)**, завантажує заморожену модель LightGBM `lgbm_11` через перевірку SHA-256 (`ml/persistence.py`), зберігає прогноз (`ml_forecasts`) і завдання (`oracle_jobs`) у PostgreSQL `18`, закріплює канонічний JSON-звіт v2.0 в IPFS Kubo та підписує транзакцію `CacheAuditRegistry.publishAudit` локально ключем `ORACLE_PRIVATE_KEY` зі змінних середовища.
 
-Передумови: запущені PostgreSQL `18` (`hybrid-storage-postgres`), локальний IPFS Kubo (`127.0.0.1:5001`), локальний вузол Hardhat (`npm --prefix contracts run node`), виконано `deploy:local` і `scripts/seed_demo.py --network localhost`, а `DATABASE_URL`, `TEST_DATABASE_URL` та `ORACLE_PRIVATE_KEY` задано у змінних середовища або локальному `.env` (детальніше — в `oracle/README.md`).
+Передумови: запущені PostgreSQL `18` (`hybrid-storage-postgres`), локальний IPFS Kubo (`127.0.0.1:5001`), локальний вузол Hardhat (`npm --prefix contracts run node`), виконано `deploy:local` і `scripts/seed_demo.py --network localhost`, а `DATABASE_URL`, `TEST_DATABASE_URL` та `ORACLE_PRIVATE_KEY` задано у змінних середовища або локальному `.env`.
 
-```powershell
-# 1) Перший запуск CLI-демонстрації (режим synthetic_demo, VAL_SELECT 2026-10-05, image #1 <-> dataset #783)
-.\.venv\Scripts\python.exe -m oracle.service --mode synthetic_demo --image-id 1 --dataset-image-id 783 --forecast-date 2026-10-05 --should-cache true --decision-source operator_demo
-
-# 2) Повторний запуск із тими самими параметрами (ідемпотентний: job_created=false, reused_existing_audit=true)
-.\.venv\Scripts\python.exe -m oracle.service --mode synthetic_demo --image-id 1 --dataset-image-id 783 --forecast-date 2026-10-05 --should-cache true --decision-source operator_demo
-
-# 3) Тести реального ML-оракула (unit + fault-injection + регресії LAB3-07R + live E2E)
-.\.venv\Scripts\python.exe -m pytest oracle/tests/test_oracle_service.py -v
-```
+З кореня проєкту виконайте [команди демонстрації та тестування оракула](oracle/README.md#3-порядок-запуску). У прикладі `synthetic_demo` зображенню №1 відповідає запис №783 за 2026-10-05 (VAL_SELECT). Під час повторного запуску з тими самими параметрами перевірте `job_created=false` і `reused_existing_audit=true`.
 
 ## Запуск RAM-кешу, Cache Planner і симулятора стратегій (ЛР №3, `LAB3-08`)
 
