@@ -33,4 +33,4 @@
 
 Перерваний Oracle r4 старого deployment має лише before/pause. Перші нові Oracle r4, PostgreSQL r5 і wallet r4 не мали повного браузерного доказу через застарілий guard deployment ID. Ці спроби залишені в архіві. Облік RTO в [результатах](results.md) використовує лише успішні повтори з журналу.
 
-[browser](../../runtime/lab4/browser) · [measurement](../../runtime/lab4/measurement) · [lab402-resumed-execution.jsonl](../../runtime/lab4/lab402-resumed-execution.jsonl)
+`runtime/lab4/browser` · `runtime/lab4/measurement` · [lab402-resumed-execution.jsonl](../../experiments/evidence/lab4-measurements.zip) (ZIP, `runtime/lab4/lab402-resumed-execution.jsonl`)
