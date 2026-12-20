@@ -1,0 +1,23 @@
+Detector: incorrect-equality
+ImageRegistry.validImage(uint256) (contracts/ImageRegistry.sol#79-84) uses a dangerous strict equality:
+	- _images[imageId].status == ImageStatus.Unregistered (contracts/ImageRegistry.sol#80)
+Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#dangerous-strict-equalities
+
+Detector: timestamp
+AccessPayment.buyAccess(uint256,uint64) (contracts/AccessPayment.sol#201-229) uses timestamp for comparisons
+	Dangerous comparisons:
+	- block.timestamp > deadline (contracts/AccessPayment.sol#205)
+ImageRegistry.exists(uint256) (contracts/ImageRegistry.sol#179-181) uses timestamp for comparisons
+	Dangerous comparisons:
+	- _images[imageId].status != ImageStatus.Unregistered (contracts/ImageRegistry.sol#180)
+Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#block-timestamp
+
+Detector: low-level-calls
+Low level call in AccessPayment.withdraw(uint256) (contracts/AccessPayment.sol#234-253):
+	- (ok,None) = address(msg.sender).call{value: amountWei}() (contracts/AccessPayment.sol#249)
+Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#low-level-calls
+. analyzed (13 contracts with 102 detectors), 4 result(s) found
+INFO:Slither:..\runtime\slither-post-prod.json exists already, the overwrite is prevented
+'forge clean' running (wd: contracts)
+'forge config --json' running
+'forge build --build-info --deny never --skip ./foundry-test/** ./script/** --force' running (wd: contracts)

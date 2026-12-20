@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 980" width="1600" height="980">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .title { font: 700 22px "Segoe UI", Arial, sans-serif; fill: #0f172a; }
+      .subtitle { font: 400 13px "Segoe UI", Arial, sans-serif; fill: #475569; }
+      .state-unreg { fill: #f8fafc; stroke: #334155; stroke-width: 2; }
+      .state-active { fill: #f0fdf4; stroke: #15803d; stroke-width: 2.2; }
+      .state-susp { fill: #fff7ed; stroke: #c2410c; stroke-width: 2.2; }
+      .hdr-unreg { fill: #e2e8f0; stroke: #334155; stroke-width: 1.5; }
+      .hdr-active { fill: #dcfce7; stroke: #15803d; stroke-width: 1.5; }
+      .hdr-susp { fill: #ffedd5; stroke: #c2410c; stroke-width: 1.5; }
+      .sname { font: 700 16px "Segoe UI", Arial, sans-serif; fill: #0f172a; text-anchor: middle; }
+      .body { font: 400 12.2px "Segoe UI", Arial, sans-serif; fill: #1e293b; }
+      .code { font: 600 12px Consolas, "Courier New", monospace; fill: #0f172a; }
+      .code-sm { font: 400 11.4px Consolas, "Courier New", monospace; fill: #0f172a; }
+      .guard { font: 500 12px "Segoe UI", Arial, sans-serif; fill: #334155; }
+      .trans { fill: none; stroke: #0f172a; stroke-width: 2; }
+      .trans-err { fill: none; stroke: #b91c1c; stroke-width: 1.8; stroke-dasharray: 6 4; }
+      .err-txt { font: 600 11.5px "Segoe UI", Arial, sans-serif; fill: #991b1b; }
+      .err-code { font: 600 11.2px Consolas, "Courier New", monospace; fill: #991b1b; }
+      .panel-err { fill: #fef2f2; stroke: #dc2626; stroke-width: 1.6; }
+      .panel-pause { fill: #fffbeb; stroke: #d97706; stroke-width: 1.8; stroke-dasharray: 7 4; }
+      .panel-hdr { font: 700 14px "Segoe UI", Arial, sans-serif; fill: #0f172a; }
+      .badge-ok { fill: #15803d; }
+      .badge-no { fill: #b91c1c; }
+    </style>
+    <marker id="arr" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M1,1 L11,6 L1,11 z" fill="#0f172a"/>
+    </marker>
+    <marker id="arr-err" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M1,1 L11,6 L1,11 z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1600" height="980"/>
+
+  <!-- Header -->
+  <text class="title" x="800" y="36" text-anchor="middle">UML-діаграма станів головної сутності Image (ImageRegistry.ImageStatus, ЛР №2)</text>
+  <text class="subtitle" x="800" y="58" text-anchor="middle">Ончейн скінченний автомат у ImageRegistry.sol | Переходи, умови, ролі учасників, неприпустимі переходи та вплив глобальної паузи</text>
+
+  <!-- Initial Pseudostate -->
+  <circle cx="115" cy="215" r="14" fill="#0f172a"/>
+  <path class="trans" d="M 129 215 L 188 215" marker-end="url(#arr)"/>
+  <text class="guard" x="72" y="250">Початковий</text>
+  <text class="guard" x="76" y="266">стан слота</text>
+
+  <!-- STATE 0: Unregistered -->
+  <rect class="state-unreg" x="195" y="120" width="370" height="190" rx="14"/>
+  <path class="hdr-unreg" d="M 195 134 Q 195 120 209 120 L 551 120 Q 565 120 565 134 L 565 162 L 195 162 Z"/>
+  <text class="sname" x="380" y="147">Unregistered (0)</text>
+  <text class="body" x="212" y="186">Запис відсутній у <tspan class="code-sm">_images[imageId]</tspan>.</text>
+  <text class="body" x="212" y="208">• <tspan class="code-sm">exists(id) == false</tspan></text>
+  <text class="body" x="212" y="228">• <tspan class="code-sm">isImageActive(id) == false</tspan></text>
+  <text class="body" x="212" y="248">• <tspan class="code-sm">getImage / ownerOf / getImageStatus</tspan></text>
+  <text class="body" x="224" y="266">→ <tspan class="err-code">revert ImageNotFound(id)</tspan></text>
+  <text class="body" x="212" y="292">• <tspan class="code-sm">AccessPayment.hasAccess == false</tspan></text>
+
+  <!-- Transition: Unregistered -> Active -->
+  <path class="trans" d="M 565 215 L 912 215" marker-end="url(#arr)"/>
+  <rect x="590" y="114" width="302" height="92" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text class="code" x="602" y="134">registerImage(cid, originalHash)</text>
+  <text class="guard" x="602" y="153">Роль: будь-який акаунт (стає <tspan class="code-sm">owner</tspan>)</text>
+  <text class="guard" x="602" y="171">Умова: <tspan class="code-sm">[!paused() &amp;&amp; 1..128 B CID &amp;&amp; hash!=0]</tspan></text>
+  <text class="guard" x="602" y="189">Дія: <tspan class="code-sm">/ imageId++, emit ImageRegistered</tspan></text>
+
+  <!-- Invalid self-loop on Unregistered -->
+  <path class="trans-err" d="M 320 310 C 320 362, 440 362, 440 314" marker-end="url(#arr-err)"/>
+  <text class="err-txt" x="380" y="382" text-anchor="middle">suspendImage() / activateImage()</text>
+  <text class="err-code" x="380" y="399" text-anchor="middle">revert ImageNotFound(imageId)</text>
+
+  <!-- STATE 1: Active -->
+  <rect class="state-active" x="920" y="100" width="560" height="230" rx="14"/>
+  <path class="hdr-active" d="M 920 114 Q 920 100 934 100 L 1466 100 Q 1480 100 1480 114 L 1480 144 L 920 144 Z"/>
+  <text class="sname" x="1200" y="128">Active (1)</text>
+  <text class="body" x="940" y="168">• <tspan class="code-sm">exists(id) == true</tspan>, <tspan class="code-sm">getImageStatus(id) == Active</tspan></text>
+  <text class="body" x="940" y="190">• <tspan class="code-sm">isImageActive(id) == !paused()</tspan></text>
+  <text class="body" x="940" y="212">• Метадані (<tspan class="code-sm">owner, cid, originalHash, registeredAt</tspan>) незмінні</text>
+  <text class="body" x="940" y="234">• У <tspan class="code-sm">AccessPayment</tspan> дозволено (за <tspan class="code-sm">!paused()</tspan>):</text>
+  <text class="body" x="954" y="254"><tspan class="code-sm">setSale</tspan>, <tspan class="code-sm">grantAccess</tspan>, <tspan class="code-sm">buyAccess</tspan>, <tspan class="code-sm">revokeAccess</tspan></text>
+  <text class="body" x="940" y="276">• <tspan class="code-sm">hasAccess(id, user)</tspan>: <tspan class="code-sm">true</tspan> для <tspan class="code-sm">owner</tspan> і дозволених (якщо немає паузи)</text>
+  <text class="body" x="940" y="298">• Заборонено повторне <tspan class="code-sm">activateImage()</tspan> → <tspan class="err-code">InvalidImageTransition</tspan></text>
+
+  <!-- Invalid self-loop on Active -->
+  <path class="trans-err" d="M 1480 185 C 1545 185, 1545 255, 1484 255" marker-end="url(#arr-err)"/>
+  <text class="err-txt" x="1488" y="168" text-anchor="start">activateImage()</text>
+  <text class="err-code" x="1488" y="274" text-anchor="start">revert</text>
+
+  <!-- Transition: Active -> Suspended (right side going down) -->
+  <path class="trans" d="M 1290 330 L 1290 486" marker-end="url(#arr)"/>
+  <rect x="1302" y="366" width="218" height="88" rx="6" fill="#fff7ed" stroke="#fdba74"/>
+  <text class="code" x="1312" y="386">suspendImage(imageId)</text>
+  <text class="guard" x="1312" y="405">Роль: <tspan class="code-sm">owner</tspan></text>
+  <text class="guard" x="1312" y="423">Умова: <tspan class="code-sm">[!paused() &amp;&amp; Active]</tspan></text>
+  <text class="guard" x="1312" y="441">Подія: <tspan class="code-sm">ImageStatusChanged</tspan></text>
+
+  <!-- Transition: Suspended -> Active (left side going up) -->
+  <path class="trans" d="M 1110 494 L 1110 338" marker-end="url(#arr)"/>
+  <rect x="858" y="366" width="240" height="88" rx="6" fill="#f0fdf4" stroke="#86efac"/>
+  <text class="code" x="868" y="386">activateImage(imageId)</text>
+  <text class="guard" x="868" y="405">Роль: <tspan class="code-sm">owner</tspan></text>
+  <text class="guard" x="868" y="423">Умова: <tspan class="code-sm">[!paused() &amp;&amp; Suspended]</tspan></text>
+  <text class="guard" x="868" y="441">Подія: <tspan class="code-sm">ImageStatusChanged</tspan></text>
+
+  <!-- STATE 2: Suspended -->
+  <rect class="state-susp" x="920" y="494" width="560" height="236" rx="14"/>
+  <path class="hdr-susp" d="M 920 508 Q 920 494 934 494 L 1466 494 Q 1480 494 1480 508 L 1480 538 L 920 538 Z"/>
+  <text class="sname" x="1200" y="522">Suspended (2)</text>
+  <text class="body" x="940" y="562">• <tspan class="code-sm">exists(id) == true</tspan>, <tspan class="code-sm">getImageStatus(id) == Suspended</tspan></text>
+  <text class="body" x="940" y="584">• <tspan class="code-sm">isImageActive(id) == false</tspan> (fail-closed для видачі й купівлі)</text>
+  <text class="body" x="940" y="606">• Заблоковано: <tspan class="code-sm">setSale</tspan>, <tspan class="code-sm">grantAccess</tspan>, <tspan class="code-sm">buyAccess</tspan> → <tspan class="err-code">ImageNotActive</tspan></text>
+  <text class="body" x="940" y="628">• <tspan class="code-sm">hasAccess(id, user) == false</tspan> для всіх (включно з <tspan class="code-sm">owner</tspan>)</text>
+  <text class="body" x="940" y="650">• Дозволено: <tspan class="code-sm">revokeAccess</tspan> (<tspan class="code-sm">owner</tspan>), <tspan class="code-sm">withdraw</tspan>, читання метаданих</text>
+  <text class="body" x="940" y="672">• Раніше видані невідкликані дозволи зберігаються й поновлюються</text>
+  <text class="body" x="954" y="690">після <tspan class="code-sm">activateImage()</tspan>; відкликані залишаються неактивними</text>
+  <text class="body" x="940" y="712">• Заборонено повторне <tspan class="code-sm">suspendImage()</tspan> → <tspan class="err-code">InvalidImageTransition</tspan></text>
+
+  <!-- Invalid self-loop on Suspended -->
+  <path class="trans-err" d="M 1480 580 C 1545 580, 1545 650, 1484 650" marker-end="url(#arr-err)"/>
+  <text class="err-txt" x="1488" y="564" text-anchor="start">suspendImage()</text>
+  <text class="err-code" x="1488" y="669" text-anchor="start">revert</text>
+
+  <!-- ==================== LEFT BOTTOM: FORBIDDEN TRANSITIONS PANEL ==================== -->
+  <rect class="panel-err" x="50" y="455" width="760" height="275" rx="10"/>
+  <text class="panel-hdr" x="70" y="484" fill="#991b1b">Неприпустимі переходи та відхилення (покрито тестами IR-05..IR-10, Fuzz)</text>
+  <line x1="70" y1="496" x2="790" y2="496" stroke="#fca5a5" stroke-width="1.2"/>
+  <text class="body" x="70" y="520">1. <tspan class="code-sm">Active → Active</tspan> (<tspan class="code-sm">activateImage</tspan>) → <tspan class="err-code">revert InvalidImageTransition(id, Active, Active)</tspan></text>
+  <text class="body" x="70" y="546">2. <tspan class="code-sm">Suspended → Suspended</tspan> (<tspan class="code-sm">suspendImage</tspan>) → <tspan class="err-code">revert InvalidImageTransition(id, Suspended, Suspended)</tspan></text>
+  <text class="body" x="70" y="572">3. <tspan class="code-sm">Unregistered → Active/Suspended</tspan> (<tspan class="code-sm">activateImage/suspendImage</tspan>) → <tspan class="err-code">revert ImageNotFound(id)</tspan></text>
+  <text class="body" x="70" y="598">4. <tspan class="code-sm">Active/Suspended → Unregistered</tspan>: видалення записів не передбачено (метадані незмінні)</text>
+  <text class="body" x="70" y="624">5. Виклик <tspan class="code-sm">suspendImage</tspan> / <tspan class="code-sm">activateImage</tspan> не-власником (включно з <tspan class="code-sm">ADMIN</tspan> / <tspan class="code-sm">PAUSER</tspan>) → <tspan class="err-code">revert NotOwner</tspan></text>
+  <text class="body" x="70" y="650">6. <tspan class="code-sm">registerImage</tspan> із порожнім CID, <tspan class="code-sm">bytes(cid).length &gt; 128</tspan> або <tspan class="code-sm">originalHash == 0</tspan> → <tspan class="err-code">revert InvalidImageData</tspan></text>
+  <text class="body" x="70" y="676">7. Будь-яка мутуюча функція <tspan class="code-sm">ImageRegistry</tspan> під час глобальної паузи → <tspan class="err-code">revert EnforcedPause()</tspan></text>
+  <text class="body" x="70" y="706" font-style="italic">Помилка завжди відкочує транзакцію без зміни стану та без емісії подій.</text>
+
+  <!-- ==================== FULL BOTTOM: GLOBAL EMERGENCY PAUSE NOTE ==================== -->
+  <rect class="panel-pause" x="50" y="762" width="1430" height="182" rx="10"/>
+  <text class="panel-hdr" x="72" y="792" fill="#92400e">Вплив глобальної аварійної зупинки (OpenZeppelin Pausable, роль PAUSER_ROLE) — НЕ є окремим станом ImageStatus</text>
+  <line x1="72" y1="804" x2="1458" y2="804" stroke="#fcd34d" stroke-width="1.2"/>
+  <text class="body" x="72" y="828">• Глобальна пауза зберігається на рівні контракту (<tspan class="code-sm">ImageRegistry.paused()</tspan> / <tspan class="code-sm">AccessPayment.paused()</tspan>) і <tspan font-weight="700">не змінює</tspan> індивідуальний збережений <tspan class="code-sm">record.status</tspan>.</text>
+  <text class="body" x="72" y="852">• Під час <tspan class="code-sm">ImageRegistry.pause()</tspan>: функції <tspan class="code-sm">registerImage</tspan>, <tspan class="code-sm">suspendImage</tspan>, <tspan class="code-sm">activateImage</tspan> відхиляються (<tspan class="err-code">EnforcedPause</tspan>); <tspan class="code-sm">getImageStatus(id)</tspan> продовжує повертати</text>
+  <text class="body" x="86" y="870">збережений <tspan class="code-sm">Active</tspan> або <tspan class="code-sm">Suspended</tspan>, тоді як <tspan class="code-sm">isImageActive(id)</tspan> і <tspan class="code-sm">AccessPayment.hasAccess(id, user)</tspan> повертають <tspan class="code-sm">false</tspan> (принцип fail-closed).</text>
+  <text class="body" x="72" y="894">• Операції реагування на інцидент залишаються доступними: <tspan class="code-sm">AccessPayment.revokeAccess()</tspan> працює навіть під паузою обох контрактів; читання метаданих відкрито.</text>
+  <text class="body" x="72" y="918">• Після <tspan class="code-sm">unpause()</tspan> (<tspan class="code-sm">PAUSER_ROLE</tspan>) кожне зображення автоматично повертається до свого збереженого стану (<tspan class="code-sm">Active</tspan> або <tspan class="code-sm">Suspended</tspan>) без втрати даних.</text>
+</svg>

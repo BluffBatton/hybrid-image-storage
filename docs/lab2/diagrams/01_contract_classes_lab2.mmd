@@ -1,0 +1,203 @@
+classDiagram
+    direction TB
+
+    class AccessControl {
+        <<OpenZeppelin abstract>>
+        +bytes32 DEFAULT_ADMIN_ROLE
+        +hasRole(role, account) bool
+        +grantRole(role, account)
+        +revokeRole(role, account)
+        +renounceRole(role, confirmation)
+        #onlyRole(role)
+    }
+
+    class Pausable {
+        <<OpenZeppelin abstract>>
+        +paused() bool
+        #whenNotPaused()
+        #_pause()
+        #_unpause()
+    }
+
+    class ReentrancyGuard {
+        <<OpenZeppelin abstract>>
+        #nonReentrant()
+    }
+
+    class IImageRegistry {
+        <<interface>>
+        +ownerOf(imageId) address
+        +exists(imageId) bool
+        +getImageStatus(imageId) ImageStatus
+        +isImageActive(imageId) bool
+    }
+
+    class ImageStatus {
+        <<enum>>
+        Unregistered = 0
+        Active = 1
+        Suspended = 2
+    }
+
+    class ImageRegistry {
+        <<contract>>
+        +bytes32 PAUSER_ROLE
+        +uint16 MAX_CID_LENGTH = 128
+        -uint256 _nextImageId = 1
+        -mapping~uint256, ImageRecord~ _images
+        +constructor(admin, pauser)
+        +registerImage(cid, originalHash) uint256
+        +suspendImage(imageId)
+        +activateImage(imageId)
+        +getImage(imageId) ImageRecord
+        +ownerOf(imageId) address
+        +exists(imageId) bool
+        +getImageStatus(imageId) ImageStatus
+        +isImageActive(imageId) bool
+        +totalImages() uint256
+        +pause()
+        +unpause()
+        #validImage(imageId)
+        +event ImageRegistered(...)
+        +event ImageStatusChanged(...)
+        +error InvalidAddress()
+        +error InvalidImageData()
+        +error ImageNotFound(imageId)
+        +error NotOwner(imageId, caller)
+        +error InvalidImageTransition(imageId, current, target)
+    }
+
+    class AccessPayment {
+        <<contract>>
+        +bytes32 PAUSER_ROLE
+        +IImageRegistry imageRegistry
+        -mapping~uint256, SaleTerms~ _saleTerms
+        -mapping~uint256, mapping~address, bool~~ _access
+        -mapping~address, uint256~ _balances
+        +constructor(imageRegistryAddr, admin, pauser)
+        +setSale(imageId, priceWei, enabled)
+        +grantAccess(imageId, user)
+        +revokeAccess(imageId, user)
+        +buyAccess(imageId, deadline)
+        +withdraw(amountWei)
+        +hasAccess(imageId, user) bool
+        +getSale(imageId) SaleTerms
+        +balanceOf(account) uint256
+        +pause()
+        +unpause()
+        #onlyImageOwner(imageId)
+        +event SaleChanged(...)
+        +event AccessGranted(...)
+        +event AccessRevoked(...)
+        +event AccessPurchased(...)
+        +event FundsWithdrawn(...)
+        +error InvalidAddress()
+        +error ImageNotFound(imageId)
+        +error ImageNotActive(imageId)
+        +error NotOwner(imageId, caller)
+        +error InvalidParameters()
+        +error SaleDisabled(imageId)
+        +error WrongPayment(expected, actual)
+        +error AlreadyHasAccess(imageId, user)
+        +error AccessNotGranted(imageId, user)
+        +error DeadlineExpired(deadline, current)
+        +error InsufficientBalance(available, requested)
+        +error TransferFailed()
+    }
+
+    class CacheAuditRegistry {
+        <<contract>>
+        +bytes32 PAUSER_ROLE
+        +bytes32 ORACLE_ROLE
+        +uint16 PREDICTION_SCALE = 100
+        +uint16 MAX_REPORT_URI_LENGTH = 256
+        -uint256 _nextAuditId = 1
+        -address _activeOracle
+        -mapping~bytes32, bool~ _knownModels
+        -mapping~uint256, AuditRecord~ _audits
+        -mapping~bytes32, uint256~ _auditIdsByHash
+        +constructor(admin, pauser, initialOracle)
+        +publishAudit(data: AuditInput) uint256
+        +replaceOracle(newOracle)
+        +pause()
+        +unpause()
+        +grantRole(role, account)
+        +revokeRole(role, account)
+        +renounceRole(role, confirmation)
+        +getAudit(auditId) AuditRecord
+        +getAuditId(reportHash) uint256
+        +isModelRegistered(modelVersion) bool
+        +activeOracle() address
+        +totalAudits() uint256
+        +event ModelVersionRegistered(...)
+        +event AuditPublished(...)
+        +event OracleReplaced(...)
+        +error InvalidAddress()
+        +error InvalidReport()
+        +error DuplicateReport(reportHash)
+        +error AuditNotFound(auditId)
+        +error SameOracleAddress(oracle)
+        +error UseOracleManagementFunctions()
+    }
+
+    class ImageRecord {
+        <<struct>>
+        +address owner
+        +uint64 registeredAt
+        +ImageStatus status
+        +bytes32 originalHash
+        +string cid
+    }
+
+    class SaleTerms {
+        <<struct>>
+        +uint128 priceWei
+        +bool enabled
+    }
+
+    class AuditRecord {
+        <<struct>>
+        +uint256 imageId
+        +bytes32 modelVersion
+        +bytes32 inputDataHash
+        +bytes32 reportHash
+        +uint64 periodStart
+        +uint64 periodEnd
+        +uint32 predictedRequestsScaled
+        +bool shouldCache
+        +address oracle
+        +uint64 publishedAt
+        +string reportURI
+    }
+
+    class AuditInput {
+        <<struct>>
+        +uint256 imageId
+        +bytes32 modelVersion
+        +bytes32 inputDataHash
+        +bytes32 reportHash
+        +uint64 periodStart
+        +uint64 periodEnd
+        +uint32 predictedRequestsScaled
+        +bool shouldCache
+        +string reportURI
+    }
+
+    AccessControl <|-- ImageRegistry
+    Pausable <|-- ImageRegistry
+    IImageRegistry <|.. ImageRegistry
+
+    AccessControl <|-- AccessPayment
+    Pausable <|-- AccessPayment
+    ReentrancyGuard <|-- AccessPayment
+    AccessPayment --> "1" IImageRegistry : imageRegistry
+
+    AccessControl <|-- CacheAuditRegistry
+    Pausable <|-- CacheAuditRegistry
+
+    ImageRegistry *-- "0..*" ImageRecord
+    ImageRecord --> ImageStatus
+    IImageRegistry ..> ImageStatus
+    AccessPayment *-- "0..*" SaleTerms
+    CacheAuditRegistry *-- "0..*" AuditRecord
+    CacheAuditRegistry ..> AuditInput : параметр publishAudit

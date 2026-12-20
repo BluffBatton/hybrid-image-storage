@@ -1,0 +1,4 @@
+# Isolated security analysis dependencies (install in separate venv to avoid web3<8 conflict with requirements-lab2.txt)
+slither-analyzer==0.11.6
+crytic-compile==0.4.2
+solc-select==1.2.0

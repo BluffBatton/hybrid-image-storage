@@ -1,0 +1,326 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1860 1240" width="1860" height="1240">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .title { font: 700 22px "Segoe UI", Arial, sans-serif; fill: #0f172a; }
+      .subtitle { font: 400 13px "Segoe UI", Arial, sans-serif; fill: #475569; }
+      .box { fill: #ffffff; stroke: #1e293b; stroke-width: 1.7; }
+      .box-oz { fill: #f8fafc; stroke: #334155; stroke-width: 1.6; }
+      .box-iface { fill: #f0f9ff; stroke: #0369a1; stroke-width: 1.7; }
+      .box-struct { fill: #fcfcfd; stroke: #334155; stroke-width: 1.5; }
+      .hdr-contract { fill: #eff6ff; stroke: #1e293b; stroke-width: 1.5; }
+      .hdr-oz { fill: #e2e8f0; stroke: #334155; stroke-width: 1.5; }
+      .hdr-iface { fill: #e0f2fe; stroke: #0369a1; stroke-width: 1.5; }
+      .hdr-struct { fill: #f1f5f9; stroke: #334155; stroke-width: 1.5; }
+      .stereo { font: 600 11.5px "Segoe UI", Arial, sans-serif; fill: #334155; text-anchor: middle; }
+      .cname { font: 700 15px "Segoe UI", Arial, sans-serif; fill: #0f172a; text-anchor: middle; }
+      .sec { font: 700 11.5px "Segoe UI", Arial, sans-serif; fill: #1e293b; }
+      .code { font: 400 11.2px Consolas, "Courier New", monospace; fill: #0f172a; }
+      .lbl { font: 500 11.5px "Segoe UI", Arial, sans-serif; fill: #334155; }
+      .note-box { fill: #fffbeb; stroke: #b45309; stroke-width: 1.3; stroke-dasharray: 5 3; }
+      .note-txt { font: 400 11.5px "Segoe UI", Arial, sans-serif; fill: #78350f; }
+      .div { stroke: #cbd5e1; stroke-width: 1.1; }
+      .line-inherit { fill: none; stroke: #334155; stroke-width: 1.6; }
+      .line-impl { fill: none; stroke: #0369a1; stroke-width: 1.6; stroke-dasharray: 6 4; }
+      .line-assoc { fill: none; stroke: #0f172a; stroke-width: 1.7; }
+      .line-dep { fill: none; stroke: #475569; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    </style>
+    <marker id="inherit" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="11" markerHeight="11" orient="auto">
+      <polygon points="1,1 13,7 1,13" fill="#ffffff" stroke="#334155" stroke-width="1.6"/>
+    </marker>
+    <marker id="impl" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="11" markerHeight="11" orient="auto">
+      <polygon points="1,1 13,7 1,13" fill="#ffffff" stroke="#0369a1" stroke-width="1.6"/>
+    </marker>
+    <marker id="arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M1,1 L11,6 L1,11" fill="none" stroke="#0f172a" stroke-width="1.8"/>
+    </marker>
+    <marker id="arrow-dep" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M1,1 L11,6 L1,11" fill="none" stroke="#475569" stroke-width="1.6"/>
+    </marker>
+    <marker id="diamond" viewBox="0 0 14 10" refX="1" refY="5" markerWidth="12" markerHeight="9" orient="auto">
+      <polygon points="1,5 7,1 13,5 7,9" fill="#1e293b"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1860" height="1240"/>
+
+  <!-- Header -->
+  <text class="title" x="930" y="34" text-anchor="middle">UML-діаграма класів смартконтрактів (ЛР №2 — фактична реалізація)</text>
+  <text class="subtitle" x="930" y="55" text-anchor="middle">Solidity 0.8.38 (EVM Cancun, optimizer 200) | OpenZeppelin Contracts 5.6.1 | ImageRegistry · IImageRegistry · AccessPayment · CacheAuditRegistry</text>
+
+  <!-- ==================== TOP ROW: OPENZEPPELIN & INTERFACE ==================== -->
+
+  <!-- AccessControl -->
+  <rect class="box-oz" x="40" y="80" width="430" height="162" rx="4"/>
+  <rect class="hdr-oz" x="40" y="80" width="430" height="44" rx="4"/>
+  <text class="stereo" x="255" y="97">«OpenZeppelin abstract»</text>
+  <text class="cname" x="255" y="116">AccessControl</text>
+  <text class="sec" x="52" y="142">Використані члени</text>
+  <text class="code" x="52" y="159">+ DEFAULT_ADMIN_ROLE: bytes32 [constant]</text>
+  <text class="code" x="52" y="175">+ hasRole(role: bytes32, account: address): bool [view]</text>
+  <text class="code" x="52" y="191">+ grantRole / revokeRole / renounceRole(...)</text>
+  <text class="code" x="52" y="207"># onlyRole(role: bytes32) [modifier]</text>
+  <text class="code" x="52" y="223"># _grantRole / _revokeRole [internal]</text>
+
+  <!-- Pausable -->
+  <rect class="box-oz" x="510" y="80" width="360" height="162" rx="4"/>
+  <rect class="hdr-oz" x="510" y="80" width="360" height="44" rx="4"/>
+  <text class="stereo" x="690" y="97">«OpenZeppelin abstract»</text>
+  <text class="cname" x="690" y="116">Pausable</text>
+  <text class="sec" x="522" y="142">Використані члени</text>
+  <text class="code" x="522" y="160">+ paused(): bool [view]</text>
+  <text class="code" x="522" y="177"># whenNotPaused() [modifier]</text>
+  <text class="code" x="522" y="194"># _pause() / _unpause() [internal]</text>
+  <text class="code" x="522" y="211">+ event Paused(account) / Unpaused(account)</text>
+  <text class="code" x="522" y="228">+ error EnforcedPause() / ExpectedPause()</text>
+
+  <!-- ReentrancyGuard -->
+  <rect class="box-oz" x="910" y="80" width="340" height="162" rx="4"/>
+  <rect class="hdr-oz" x="910" y="80" width="340" height="44" rx="4"/>
+  <text class="stereo" x="1080" y="97">«OpenZeppelin abstract»</text>
+  <text class="cname" x="1080" y="116">ReentrancyGuard</text>
+  <text class="sec" x="922" y="142">Використані члени</text>
+  <text class="code" x="922" y="162"># nonReentrant() [modifier]</text>
+  <text class="code" x="922" y="182">+ error ReentrancyGuardReentrantCall()</text>
+  <text class="lbl" x="922" y="212">Захист buyAccess() та withdraw()</text>
+  <text class="lbl" x="922" y="228">разом із патерном CEI</text>
+
+  <!-- IImageRegistry -->
+  <rect class="box-iface" x="1290" y="80" width="530" height="162" rx="4"/>
+  <rect class="hdr-iface" x="1290" y="80" width="530" height="44" rx="4"/>
+  <text class="stereo" x="1555" y="97">«interface»</text>
+  <text class="cname" x="1555" y="116">IImageRegistry</text>
+  <text class="sec" x="1302" y="142">Тип та публічні read-функції (усунення циклічної залежності)</text>
+  <text class="code" x="1302" y="160">+ enum ImageStatus { Unregistered, Active, Suspended }</text>
+  <text class="code" x="1302" y="177">+ ownerOf(imageId: uint256): address [view]</text>
+  <text class="code" x="1302" y="194">+ exists(imageId: uint256): bool [view]</text>
+  <text class="code" x="1302" y="211">+ getImageStatus(imageId: uint256): ImageStatus [view]</text>
+  <text class="code" x="1302" y="228">+ isImageActive(imageId: uint256): bool [view]</text>
+
+  <!-- ==================== MIDDLE ROW: THREE PRODUCTION CONTRACTS ==================== -->
+
+  <!-- ImageRegistry -->
+  <rect class="box" x="40" y="330" width="560" height="530" rx="4"/>
+  <rect class="hdr-contract" x="40" y="330" width="560" height="46" rx="4"/>
+  <text class="stereo" x="320" y="348">«contract»</text>
+  <text class="cname" x="320" y="367">ImageRegistry</text>
+
+  <text class="sec" x="52" y="395">Константи та змінні стану</text>
+  <text class="code" x="52" y="412">+ PAUSER_ROLE: bytes32 = keccak256("PAUSER_ROLE")</text>
+  <text class="code" x="52" y="428">+ MAX_CID_LENGTH: uint16 = 128</text>
+  <text class="code" x="52" y="444">- _nextImageId: uint256 = 1</text>
+  <text class="code" x="52" y="460">- _images: mapping(uint256 =&gt; ImageRecord)</text>
+
+  <line class="div" x1="40" y1="472" x2="600" y2="472"/>
+  <text class="sec" x="52" y="490">Публічні функції</text>
+  <text class="code" x="52" y="507">+ constructor(admin: address, pauser: address)</text>
+  <text class="code" x="52" y="523">+ registerImage(cid: string, originalHash: bytes32): uint256 [whenNotPaused]</text>
+  <text class="code" x="52" y="539">+ suspendImage(imageId: uint256) [whenNotPaused]</text>
+  <text class="code" x="52" y="555">+ activateImage(imageId: uint256) [whenNotPaused]</text>
+  <text class="code" x="52" y="571">+ getImage(imageId: uint256): ImageRecord [view, validImage]</text>
+  <text class="code" x="52" y="587">+ ownerOf(imageId: uint256): address [view, override, validImage]</text>
+  <text class="code" x="52" y="603">+ exists(imageId: uint256): bool [view, override]</text>
+  <text class="code" x="52" y="619">+ getImageStatus(imageId: uint256): ImageStatus [view, override, validImage]</text>
+  <text class="code" x="52" y="635">+ isImageActive(imageId: uint256): bool [view, override]</text>
+  <text class="code" x="52" y="651">+ totalImages(): uint256 [view]</text>
+  <text class="code" x="52" y="667">+ pause() / unpause() [onlyRole(PAUSER_ROLE)]</text>
+
+  <line class="div" x1="40" y1="680" x2="600" y2="680"/>
+  <text class="sec" x="52" y="698">Модифікатори</text>
+  <text class="code" x="52" y="715"># validImage(imageId: uint256)</text>
+  <text class="code" x="52" y="731"># whenNotPaused(), onlyRole(role) [успадковані]</text>
+
+  <line class="div" x1="40" y1="744" x2="600" y2="744"/>
+  <text class="sec" x="52" y="762">Події та власні помилки</text>
+  <text class="code" x="52" y="779">+ event ImageRegistered(imageId, owner, originalHash, cid)</text>
+  <text class="code" x="52" y="795">+ event ImageStatusChanged(imageId, prevStatus, newStatus, actor)</text>
+  <text class="code" x="52" y="815">+ error InvalidAddress() | InvalidImageData() | ImageNotFound(id)</text>
+  <text class="code" x="52" y="831">+ error NotOwner(id, caller) | InvalidImageTransition(id, cur, tgt)</text>
+
+  <!-- AccessPayment -->
+  <rect class="box" x="640" y="330" width="580" height="530" rx="4"/>
+  <rect class="hdr-contract" x="640" y="330" width="580" height="46" rx="4"/>
+  <text class="stereo" x="930" y="348">«contract»</text>
+  <text class="cname" x="930" y="367">AccessPayment</text>
+
+  <text class="sec" x="652" y="395">Константи та змінні стану</text>
+  <text class="code" x="652" y="412">+ PAUSER_ROLE: bytes32 = keccak256("PAUSER_ROLE")</text>
+  <text class="code" x="652" y="428">+ imageRegistry: IImageRegistry [immutable]</text>
+  <text class="code" x="652" y="444">- _saleTerms: mapping(uint256 =&gt; SaleTerms)</text>
+  <text class="code" x="652" y="460">- _access: mapping(uint256 =&gt; mapping(address =&gt; bool))</text>
+  <text class="code" x="652" y="476">- _balances: mapping(address =&gt; uint256)</text>
+
+  <line class="div" x1="640" y1="488" x2="1220" y2="488"/>
+  <text class="sec" x="652" y="505">Публічні функції</text>
+  <text class="code" x="652" y="522">+ constructor(imageRegistryAddr, admin, pauser)</text>
+  <text class="code" x="652" y="538">+ setSale(imageId, priceWei: uint128, enabled) [whenNotPaused, onlyImageOwner]</text>
+  <text class="code" x="652" y="554">+ grantAccess(imageId, user) [whenNotPaused, onlyImageOwner]</text>
+  <text class="code" x="652" y="570">+ revokeAccess(imageId, user) [onlyImageOwner]  // працює і під паузою</text>
+  <text class="code" x="652" y="586">+ buyAccess(imageId, deadline: uint64) [payable, whenNotPaused, nonReentrant]</text>
+  <text class="code" x="652" y="602">+ withdraw(amountWei: uint256) [whenNotPaused, nonReentrant]  // CEI</text>
+  <text class="code" x="652" y="618">+ hasAccess(imageId, user): bool [view]  // fail-closed</text>
+  <text class="code" x="652" y="634">+ getSale(imageId): SaleTerms [view] | balanceOf(account): uint256 [view]</text>
+  <text class="code" x="652" y="650">+ pause() / unpause() [onlyRole(PAUSER_ROLE)]</text>
+
+  <line class="div" x1="640" y1="664" x2="1220" y2="664"/>
+  <text class="sec" x="652" y="681">Модифікатори</text>
+  <text class="code" x="652" y="698"># onlyImageOwner(imageId: uint256)  // делегує до imageRegistry.ownerOf</text>
+  <text class="code" x="652" y="714"># whenNotPaused(), nonReentrant(), onlyRole(role) [успадковані]</text>
+
+  <line class="div" x1="640" y1="728" x2="1220" y2="728"/>
+  <text class="sec" x="652" y="745">Події та власні помилки</text>
+  <text class="code" x="652" y="762">+ event SaleChanged | AccessGranted | AccessRevoked</text>
+  <text class="code" x="652" y="778">+ event AccessPurchased(imageId, buyer, owner, priceWei)</text>
+  <text class="code" x="652" y="794">+ event FundsWithdrawn(owner, amountWei)</text>
+  <text class="code" x="652" y="814">+ error InvalidAddress | ImageNotFound | ImageNotActive | NotOwner</text>
+  <text class="code" x="652" y="830">+ error InvalidParameters | SaleDisabled | WrongPayment | AlreadyHasAccess</text>
+  <text class="code" x="652" y="846">+ error AccessNotGranted | DeadlineExpired | InsufficientBalance | TransferFailed</text>
+
+  <!-- CacheAuditRegistry -->
+  <rect class="box" x="1260" y="330" width="560" height="530" rx="4"/>
+  <rect class="hdr-contract" x="1260" y="330" width="560" height="46" rx="4"/>
+  <text class="stereo" x="1540" y="348">«contract»</text>
+  <text class="cname" x="1540" y="367">CacheAuditRegistry</text>
+
+  <text class="sec" x="1272" y="395">Константи та змінні стану</text>
+  <text class="code" x="1272" y="412">+ PAUSER_ROLE: bytes32 | + ORACLE_ROLE: bytes32</text>
+  <text class="code" x="1272" y="428">+ PREDICTION_SCALE: uint16 = 100 | + MAX_REPORT_URI_LENGTH: uint16 = 256</text>
+  <text class="code" x="1272" y="444">- _nextAuditId: uint256 = 1 | - _activeOracle: address</text>
+  <text class="code" x="1272" y="460">- _knownModels: mapping(bytes32 =&gt; bool)</text>
+  <text class="code" x="1272" y="476">- _audits: mapping(uint256 =&gt; AuditRecord)</text>
+  <text class="code" x="1272" y="492">- _auditIdsByHash: mapping(bytes32 =&gt; uint256)</text>
+
+  <line class="div" x1="1260" y1="504" x2="1820" y2="504"/>
+  <text class="sec" x="1272" y="521">Публічні функції</text>
+  <text class="code" x="1272" y="538">+ constructor(admin, pauser, initialOracle)</text>
+  <text class="code" x="1272" y="554">+ publishAudit(data: AuditInput): uint256 [whenNotPaused, onlyRole(ORACLE)]</text>
+  <text class="code" x="1272" y="570">+ replaceOracle(newOracle) [onlyRole(ADMIN)]  // працює і під паузою</text>
+  <text class="code" x="1272" y="586">+ pause() / unpause() [onlyRole(PAUSER_ROLE)]</text>
+  <text class="code" x="1272" y="602">+ grantRole / revokeRole / renounceRole [override: блокує ORACLE_ROLE]</text>
+  <text class="code" x="1272" y="618">+ getAudit(auditId): AuditRecord [view] | getAuditId(hash): uint256 [view]</text>
+  <text class="code" x="1272" y="634">+ isModelRegistered(ver): bool [view] | activeOracle(): address [view]</text>
+  <text class="code" x="1272" y="650">+ totalAudits(): uint256 [view]</text>
+
+  <line class="div" x1="1260" y1="664" x2="1820" y2="664"/>
+  <text class="sec" x="1272" y="681">Модифікатори</text>
+  <text class="code" x="1272" y="698"># whenNotPaused(), onlyRole(role) [успадковані]</text>
+  <text class="lbl" x="1272" y="716">Незалежний від ImageRegistry та AccessPayment за архітектурою</text>
+
+  <line class="div" x1="1260" y1="730" x2="1820" y2="730"/>
+  <text class="sec" x="1272" y="747">Події та власні помилки</text>
+  <text class="code" x="1272" y="764">+ event ModelVersionRegistered(modelVersion)</text>
+  <text class="code" x="1272" y="780">+ event AuditPublished(auditId, imageId, ver, inputHash, reportHash, ...)</text>
+  <text class="code" x="1272" y="796">+ event OracleReplaced(previousOracle, newOracle, admin)</text>
+  <text class="code" x="1272" y="816">+ error InvalidAddress | InvalidReport | DuplicateReport(hash)</text>
+  <text class="code" x="1272" y="832">+ error AuditNotFound(id) | SameOracleAddress(oracle)</text>
+  <text class="code" x="1272" y="848">+ error UseOracleManagementFunctions()</text>
+
+  <!-- ==================== BOTTOM ROW: STRUCTS & ENUM ==================== -->
+
+  <!-- ImageRecord -->
+  <rect class="box-struct" x="40" y="940" width="320" height="190" rx="4"/>
+  <rect class="hdr-struct" x="40" y="940" width="320" height="40" rx="4"/>
+  <text class="stereo" x="200" y="955">«struct»</text>
+  <text class="cname" x="200" y="973">ImageRecord</text>
+  <text class="code" x="52" y="1001">+ owner: address</text>
+  <text class="code" x="52" y="1020">+ registeredAt: uint64</text>
+  <text class="code" x="52" y="1039">+ status: ImageStatus</text>
+  <text class="code" x="52" y="1058">+ originalHash: bytes32</text>
+  <text class="code" x="52" y="1077">+ cid: string</text>
+  <text class="lbl" x="52" y="1106">Слот 0 упаковано: owner (20 B) +</text>
+  <text class="lbl" x="52" y="1121">registeredAt (8 B) + status (1 B)</text>
+
+  <!-- ImageStatus -->
+  <rect class="box-struct" x="390" y="940" width="210" height="140" rx="4"/>
+  <rect class="hdr-struct" x="390" y="940" width="210" height="40" rx="4"/>
+  <text class="stereo" x="495" y="955">«enum»</text>
+  <text class="cname" x="495" y="973">ImageStatus</text>
+  <text class="code" x="404" y="1004">Unregistered = 0</text>
+  <text class="code" x="404" y="1025">Active       = 1</text>
+  <text class="code" x="404" y="1046">Suspended    = 2</text>
+  <text class="lbl" x="404" y="1069">Визначено в IImageRegistry</text>
+
+  <!-- SaleTerms -->
+  <rect class="box-struct" x="680" y="940" width="280" height="135" rx="4"/>
+  <rect class="hdr-struct" x="680" y="940" width="280" height="40" rx="4"/>
+  <text class="stereo" x="820" y="955">«struct»</text>
+  <text class="cname" x="820" y="973">SaleTerms</text>
+  <text class="code" x="694" y="1004">+ priceWei: uint128</text>
+  <text class="code" x="694" y="1025">+ enabled: bool</text>
+  <text class="lbl" x="694" y="1054">Упаковано в 1 слот storage (17 B)</text>
+
+  <!-- AuditRecord -->
+  <rect class="box-struct" x="1030" y="940" width="380" height="255" rx="4"/>
+  <rect class="hdr-struct" x="1030" y="940" width="380" height="40" rx="4"/>
+  <text class="stereo" x="1220" y="955">«struct»</text>
+  <text class="cname" x="1220" y="973">AuditRecord</text>
+  <text class="code" x="1044" y="1000">+ imageId: uint256</text>
+  <text class="code" x="1044" y="1017">+ modelVersion: bytes32</text>
+  <text class="code" x="1044" y="1034">+ inputDataHash: bytes32</text>
+  <text class="code" x="1044" y="1051">+ reportHash: bytes32</text>
+  <text class="code" x="1044" y="1068">+ periodStart: uint64  |  periodEnd: uint64</text>
+  <text class="code" x="1044" y="1085">+ predictedRequestsScaled: uint32</text>
+  <text class="code" x="1044" y="1102">+ shouldCache: bool</text>
+  <text class="code" x="1044" y="1119">+ oracle: address</text>
+  <text class="code" x="1044" y="1136">+ publishedAt: uint64</text>
+  <text class="code" x="1044" y="1153">+ reportURI: string</text>
+  <text class="lbl" x="1044" y="1179">11 незмінних полів аудиту прогнозу</text>
+
+  <!-- AuditInput -->
+  <rect class="box-struct" x="1450" y="940" width="370" height="225" rx="4"/>
+  <rect class="hdr-struct" x="1450" y="940" width="370" height="40" rx="4"/>
+  <text class="stereo" x="1635" y="955">«struct»</text>
+  <text class="cname" x="1635" y="973">AuditInput</text>
+  <text class="code" x="1464" y="1000">+ imageId: uint256</text>
+  <text class="code" x="1464" y="1017">+ modelVersion: bytes32</text>
+  <text class="code" x="1464" y="1034">+ inputDataHash: bytes32</text>
+  <text class="code" x="1464" y="1051">+ reportHash: bytes32</text>
+  <text class="code" x="1464" y="1068">+ periodStart: uint64  |  periodEnd: uint64</text>
+  <text class="code" x="1464" y="1085">+ predictedRequestsScaled: uint32</text>
+  <text class="code" x="1464" y="1102">+ shouldCache: bool</text>
+  <text class="code" x="1464" y="1119">+ reportURI: string</text>
+  <text class="lbl" x="1464" y="1148">Вхідний параметр calldata для publishAudit()</text>
+
+  <!-- Legend / Note -->
+  <rect class="note-box" x="40" y="1150" width="960" height="66" rx="4"/>
+  <text class="note-txt" x="54" y="1172"><tspan font-weight="700">Ключові зміни проти ЛР №1:</tspan> додано IImageRegistry + скінченний автомат ImageStatus; єдину рольову модель AccessControl (3 ролі: DEFAULT_ADMIN_ROLE, PAUSER_ROLE,</text>
+  <text class="note-txt" x="54" y="1190">ORACLE_ROLE); аварійну зупинку Pausable в усіх 3 контрактах; дедлайн у buyAccess(imageId, deadline); атомарну заміну оракула replaceOracle() із блокуванням обходу;</text>
+  <text class="note-txt" x="54" y="1206">у CacheAuditRegistry додано imageId, inputDataHash, predictedRequestsScaled (×100), shouldCache; priceWei оптимізовано до uint128.</text>
+
+  <!-- ==================== UML CONNECTORS ==================== -->
+  <!-- Inheritance: AccessControl -->
+  <path class="line-inherit" d="M 180 330 L 180 242" marker-end="url(#inherit)"/>
+  <path class="line-inherit" d="M 760 330 L 760 278 L 280 278 L 280 242" marker-end="url(#inherit)"/>
+  <path class="line-inherit" d="M 1340 330 L 1340 264 L 360 264 L 360 242" marker-end="url(#inherit)"/>
+
+  <!-- Inheritance: Pausable -->
+  <path class="line-inherit" d="M 380 330 L 380 296 L 620 296 L 620 242" marker-end="url(#inherit)"/>
+  <path class="line-inherit" d="M 850 330 L 850 296 L 690 296 L 690 242" marker-end="url(#inherit)"/>
+  <path class="line-inherit" d="M 1420 330 L 1420 284 L 770 284 L 770 242" marker-end="url(#inherit)"/>
+
+  <!-- Inheritance: ReentrancyGuard -> AccessPayment -->
+  <path class="line-inherit" d="M 1020 330 L 1020 242" marker-end="url(#inherit)"/>
+
+  <!-- Realization: ImageRegistry ..|> IImageRegistry -->
+  <path class="line-impl" d="M 520 330 L 520 312 L 1540 312 L 1540 242" marker-end="url(#impl)"/>
+  <text class="lbl" x="1550" y="302" fill="#0369a1">implements</text>
+
+  <!-- Association: AccessPayment --> IImageRegistry -->
+  <path class="line-assoc" d="M 1140 330 L 1140 256 L 1380 256 L 1380 242" marker-end="url(#arrow)"/>
+  <text class="lbl" x="1154" y="249">imageRegistry: 1 (STATICCALL)</text>
+
+  <!-- Struct compositions -->
+  <path class="line-assoc" d="M 200 860 L 200 940" marker-start="url(#diamond)"/>
+  <text class="lbl" x="210" y="905">0..* записів</text>
+
+  <path class="line-dep" d="M 360 1010 L 390 1010" marker-end="url(#arrow-dep)"/>
+
+  <path class="line-assoc" d="M 820 860 L 820 940" marker-start="url(#diamond)"/>
+  <text class="lbl" x="830" y="905">0..* умов продажу</text>
+
+  <path class="line-assoc" d="M 1340 860 L 1340 905 L 1220 905 L 1220 940" marker-start="url(#diamond)"/>
+  <text class="lbl" x="1230" y="928">0..* записів аудиту</text>
+
+  <path class="line-dep" d="M 1635 860 L 1635 940" marker-end="url(#arrow-dep)"/>
+  <text class="lbl" x="1645" y="905">параметр publishAudit</text>
+</svg>

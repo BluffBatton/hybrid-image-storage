@@ -1,0 +1,307 @@
+"""Reproducible 17-step live HTTP end-to-end verification for LAB3-09C.
+
+Starts isolated local IPFS Kubo 0.43.1, Hardhat Network (chainId=31337), deploys contracts,
+launches real FastAPI/Uvicorn (--workers 1) against PostgreSQL 18, executes all 17 steps of
+the ML/SHAP, Cache Planner, RAMCache, OracleService, and Audit verification lifecycle,
+saves sanitized evidence to runtime/api/lab3_09c_live_e2e_evidence.json (zero tokens/keys),
+and tears down all spawned processes cleanly.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+from eth_account import Account
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from backend.blockchain_client import (
+    load_deployment,
+    register_image_on_chain,
+)
+from backend.db import get_connection
+from scripts.run_lab3_09b_live_e2e import _live_api, _wallet_sign_in
+from scripts.seed_demo import make_demo_png
+
+
+def main() -> int:
+    with _live_api("09c", 17) as (base_url, manifest, deployment_id, db_url, keys):
+        _, admin_key, _, _, owner_key, buyer_key = keys
+        owner_addr_cs = Account.from_key(owner_key).address
+        ext_ctx = load_deployment(
+            manifest,
+            REPO_ROOT,
+            rpc_url="http://127.0.0.1:8545",
+            load_env_signers=False,
+            signer_keys={owner_addr_cs.lower(): owner_key},
+        )
+        reg_addr_lower = ext_ctx.image_registry.address.lower()
+        raw_png = make_demo_png((99, 102, 241))
+        raw_sha256 = "0x" + hashlib.sha256(raw_png).hexdigest()
+
+        with httpx.Client(timeout=30.0) as client:
+            health = client.get(f"{base_url}/api/health").json()
+            assert health["status"] == "healthy", health
+            openapi = client.get(f"{base_url}/openapi.json").json()
+            assert client.get(f"{base_url}/docs").status_code == 200
+
+            # Prepare & register 1 real image by owner (so we have a real on-chain image_id=1 for ML/Cache/Oracle!)
+            owner_addr, owner_tok, _ = _wallet_sign_in(client, base_url, owner_key)
+            owner_hdr = {"Authorization": f"Bearer {owner_tok}"}
+            prep = client.post(
+                f"{base_url}/api/images/prepare",
+                headers=owner_hdr,
+                files={"file": ("e2e09c.png", raw_png, "image/png")},
+                data={"title": "Lab 3 ML Cache Oracle Demo"},
+            )
+            assert prep.status_code == 201, prep.text
+            pdata = prep.json()
+            image_id, reg_tx = register_image_on_chain(
+                ext_ctx,
+                owner=owner_addr,
+                cid=pdata["cid"],
+                original_hash=bytes.fromhex(pdata["original_hash"].removeprefix("0x")),
+            )
+            conf = client.post(
+                f"{base_url}/api/images/confirm",
+                headers=owner_hdr,
+                json={"upload_id": pdata["upload_id"], "tx_hash": reg_tx},
+            )
+            assert conf.status_code == 200, conf.text
+            enc_size = int(pdata["encrypted_size_bytes"])
+
+            # Map dataset_image_id=783 (hot image in VAL_SELECT 2026-10-05) for synthetic_demo mode
+            with get_connection(db_url) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE images
+                        SET dataset_image_id = 783
+                        WHERE chain_id = 31337
+                          AND deployment_id = %s
+                          AND registry_address = %s
+                          AND image_id = %s
+                        """,
+                        (deployment_id, reg_addr_lower, image_id),
+                    )
+
+            buyer_addr, buyer_tok, buyer_v = _wallet_sign_in(client, base_url, buyer_key)
+            buyer_hdr = {"Authorization": f"Bearer {buyer_tok}"}
+            assert buyer_v["is_operator"] is False
+
+            # Step 2: Regular user DENIED on operator operations (403)
+            r_deny_ml = client.post(
+                f"{base_url}/api/ml/predict",
+                headers=buyer_hdr,
+                json={"image_id": image_id, "mode": "synthetic_demo", "forecast_date": "2026-10-05"},
+            )
+            r_deny_plan = client.post(
+                f"{base_url}/api/cache/plan/execute",
+                headers=buyer_hdr,
+                json={"mode": "synthetic_demo", "forecast_date": "2026-10-05"},
+            )
+            assert r_deny_ml.status_code == 403 and r_deny_plan.status_code == 403
+
+            # Step 3: Operator sign-in (admin #1 with DEFAULT_ADMIN_ROLE)
+            op_addr, op_tok, op_v = _wallet_sign_in(client, base_url, admin_key)
+            op_hdr = {"Authorization": f"Bearer {op_tok}"}
+            assert op_v["is_operator"] is True
+
+            models_resp = client.get(f"{base_url}/api/ml/models")
+            assert models_resp.status_code == 200
+            mdata = models_resp.json()
+            assert len(mdata["models"]) == 4 and mdata["selected_config_id"] == "lgbm_11"
+
+            pred_resp = client.post(
+                f"{base_url}/api/ml/predict",
+                headers=op_hdr,
+                json={"image_id": image_id, "mode": "synthetic_demo", "forecast_date": "2026-10-05", "dataset_image_id": 783},
+            )
+            assert pred_resp.status_code == 200, pred_resp.text
+            pred_data = pred_resp.json()
+            forecast_id = pred_data["forecast_id"]
+
+            pred_det = client.get(f"{base_url}/api/ml/predictions/{image_id}", params={"mode": "synthetic_demo"}).json()
+            assert pred_det["forecast_id"] == forecast_id
+            assert len(pred_det["shap_contributions"]) == 5 and pred_det["shap_additivity_error"] < 1e-5
+
+            # Step 7: Execute Cache Planner prefetch plan (reuses exact forecast_id!)
+            plan_resp = client.post(
+                f"{base_url}/api/cache/plan/execute",
+                headers=op_hdr,
+                json={
+                    "mode": "synthetic_demo",
+                    "forecast_date": "2026-10-05",
+                    "explicit_prefetch_budget_bytes": enc_size * 2,
+                },
+            )
+            assert plan_resp.status_code == 200, plan_resp.text
+            plan_data = plan_resp.json()
+            assert plan_data["fallback_mode"] is False and plan_data["actual_prefetch_bytes_cached"] == enc_size
+            assert plan_data["items"][0]["forecast_id"] == forecast_id
+            assert plan_data["items"][0]["in_ram_cache_after"] is True
+
+            img_det = client.get(f"{base_url}/api/images/{image_id}", headers=owner_hdr).json()
+            assert img_det["in_ram_cache"] is True
+
+            dl_hit = client.get(f"{base_url}/api/images/{image_id}/content", headers=owner_hdr)
+            assert dl_hit.status_code == 200
+            assert dl_hit.headers["x-storage-source"] == "ram_cache"
+            assert dl_hit.headers["x-original-sha256"] == raw_sha256
+            assert dl_hit.content == raw_png
+
+            # Step 10: Unauthorized buyer DENIED even on RAM cache hit (fail-closed 403)!
+            dl_deny = client.get(f"{base_url}/api/images/{image_id}/content", headers=buyer_hdr)
+            assert dl_deny.status_code == 403 and dl_deny.json()["code"] == "access_denied"
+
+            pub_resp = client.post(
+                f"{base_url}/api/oracle/publish",
+                headers=op_hdr,
+                json={
+                    "image_id": image_id,
+                    "existing_forecast_id": forecast_id,
+                    "process_immediately": True,
+                },
+            )
+            assert pub_resp.status_code == 200, pub_resp.text
+            pub_data = pub_resp.json()
+            assert pub_data["onchain_confirmed"] is True
+            assert pub_data["job"]["status"] == "confirmed"
+            assert pub_data["job"]["forecast_id"] == forecast_id
+            audit_id = pub_data["job"]["audit_id"]
+            assert int(audit_id) >= 1
+
+            aud_resp = client.get(f"{base_url}/api/audit/reports/{audit_id}")
+            assert aud_resp.status_code == 200, aud_resp.text
+            aud_data = aud_resp.json()
+            assert aud_data["verified"] is True and aud_data["audit"]["is_model_registered"] is True
+
+            ver_resp = client.post(f"{base_url}/api/audit/reports/{audit_id}/verify")
+            assert ver_resp.status_code == 200, ver_resp.text
+            ver_data = ver_resp.json()
+            assert ver_data["verified"] is True
+            assert ver_data["onchain_report_hash"] == ver_data["computed_report_hash"]
+
+            # Step 15: Repeat publish request is idempotent -> same audit_id, same tx_hash, no duplicate!
+            pub_rep = client.post(
+                f"{base_url}/api/oracle/publish",
+                headers=op_hdr,
+                json={"image_id": image_id, "existing_forecast_id": forecast_id},
+            )
+            assert pub_rep.status_code == 200
+            rep_data = pub_rep.json()
+            assert rep_data["reused_existing"] is True
+            assert rep_data["job"]["audit_id"] == audit_id
+            assert rep_data["job"]["tx_hash"] == pub_data["job"]["tx_hash"]
+
+            jobs_list = client.get(f"{base_url}/api/oracle/jobs", headers=op_hdr).json()
+            assert jobs_list["total_returned"] == 1 and jobs_list["items"][0]["status"] == "confirmed"
+
+            analytics = client.get(f"{base_url}/api/cache/analytics").json()
+            assert analytics["ram_cache"]["hits"] >= 1
+            assert analytics["delivery_sources"]["ram_cache"]["requests"] == 1
+            assert analytics["denied_user_requests"] == 1
+            assert analytics["prefetch_requests"] == 1
+
+            sim_json = client.get(f"{base_url}/api/cache/simulation").json()
+            sim_csv = client.get(f"{base_url}/api/cache/simulation", params={"format": "csv"})
+            assert sim_csv.status_code == 200 and "lightgbm" in sim_csv.text
+            sim_by_id = {s["strategy_id"]: s for s in sim_json["strategies"]}
+
+        evidence = {
+            "checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "api_base_url": base_url,
+            "swagger_ui_url": f"{base_url}/docs",
+            "openapi_paths_count": len(openapi["paths"]),
+            "openapi_paths": sorted(openapi["paths"].keys()),
+            "deployment_id": deployment_id,
+            "health_status": health["status"],
+            "setup_image": {"image_id": image_id, "register_tx_hash": reg_tx, "cid": pdata["cid"]},
+            "step_01_regular_user_auth": {"address": buyer_addr, "is_operator": buyer_v["is_operator"], "token": "<REDACTED>"},
+            "step_02_operator_denied_for_user": {"ml_predict_status": r_deny_ml.status_code, "cache_plan_status": r_deny_plan.status_code},
+            "step_03_operator_auth": {"address": op_addr, "roles": op_v["roles"], "is_operator": op_v["is_operator"], "token": "<REDACTED>"},
+            "step_04_ml_models": {
+                "model_count": len(mdata["models"]),
+                "selected_config_id": mdata["selected_config_id"],
+                "selected_model_sha256": mdata["selected_model_sha256"],
+            },
+            "step_05_06_forecast_and_shap": {
+                "forecast_id": forecast_id,
+                "predicted_count": pred_det["predicted_count"],
+                "raw_prediction": pred_det["raw_prediction"],
+                "interval": [pred_det["interval_low"], pred_det["interval_high"]],
+                "nominal_coverage": pred_det["nominal_coverage"],
+                "base_value": pred_det["base_value"],
+                "shap_additivity_error": pred_det["shap_additivity_error"],
+                "shap_features": [c["feature"] for c in pred_det["shap_contributions"]],
+            },
+            "step_07_08_cache_plan_and_residency": {
+                "plan_id": plan_data["plan_id"],
+                "fallback_mode": plan_data["fallback_mode"],
+                "actual_prefetch_bytes_cached": plan_data["actual_prefetch_bytes_cached"],
+                "in_ram_cache_after": img_det["in_ram_cache"],
+            },
+            "step_09_10_cache_hit_and_fail_closed_deny": {
+                "authorized_status": dl_hit.status_code,
+                "x_storage_source": dl_hit.headers["x-storage-source"],
+                "unauthorized_status": dl_deny.status_code,
+                "unauthorized_code": dl_deny.json()["code"],
+            },
+            "step_11_12_oracle_publish": {
+                "status_code": pub_resp.status_code,
+                "job_id": pub_data["job"]["job_id"],
+                "forecast_id": pub_data["job"]["forecast_id"],
+                "forecast_id_matches": pub_data["job"]["forecast_id"] == forecast_id,
+                "audit_id": audit_id,
+                "tx_hash": pub_data["job"]["tx_hash"],
+                "report_uri": pub_data["job"]["report_uri"],
+                "report_hash": pub_data["job"]["report_hash"],
+                "onchain_confirmed": pub_data["onchain_confirmed"],
+            },
+            "step_13_14_audit_and_verify": {
+                "audit_report_verified": aud_data["verified"],
+                "is_model_registered": aud_data["audit"]["is_model_registered"],
+                "verify_endpoint_verified": ver_data["verified"],
+                "onchain_report_hash": ver_data["onchain_report_hash"],
+                "computed_report_hash": ver_data["computed_report_hash"],
+            },
+            "step_15_idempotent_republish": {
+                "reused_existing": rep_data["reused_existing"],
+                "same_audit_id": rep_data["job"]["audit_id"] == audit_id,
+                "same_tx_hash": rep_data["job"]["tx_hash"] == pub_data["job"]["tx_hash"],
+                "total_jobs_in_scope": jobs_list["total_returned"],
+            },
+            "step_16_cache_analytics": {
+                "ram_hits": analytics["ram_cache"]["hits"],
+                "ram_used_bytes": analytics["ram_cache"]["used_bytes"],
+                "ram_delivery_requests": analytics["delivery_sources"]["ram_cache"]["requests"],
+                "denied_user_requests": analytics["denied_user_requests"],
+                "prefetch_requests": analytics["prefetch_requests"],
+            },
+            "step_17_simulation": {
+                "lru_hit_rate_pct": round(sim_by_id["lru"]["hit_rate"] * 100, 2),
+                "lightgbm_hit_rate_pct": round(sim_by_id["lightgbm"]["hit_rate"] * 100, 2),
+                "latency_improvement_pct": round(sim_by_id["lightgbm"]["latency_improvement_vs_lru_pct"], 2),
+                "prefetch_ratio_pct": round(sim_by_id["lightgbm"]["prefetch_bytes_ratio"] * 100, 2),
+                "capacity_violations": sim_by_id["lightgbm"]["capacity_violations"],
+                "csv_status_code": sim_csv.status_code,
+            },
+        }
+
+        out_path = REPO_ROOT / "runtime" / "api" / "lab3_09c_live_e2e_evidence.json"
+        out_path.write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+        print("\n=== LAB3-09C Live 17-Step HTTP E2E Verification ===")
+        print(json.dumps(evidence, indent=2))
+        print(f"Saved sanitized evidence to {out_path}")
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

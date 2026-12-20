@@ -1,0 +1,264 @@
+{
+  "label": "baseline",
+  "environment": {
+    "solidity": "0.8.38",
+    "evmVersion": "cancun",
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "openzeppelin": "5.6.1",
+    "hardhat": "3.21.2",
+    "ethers": "6.17.0",
+    "node": "v24.16.0"
+  },
+  "inputs": {
+    "cidBytes": 59,
+    "reportUriBytes": 66,
+    "modelVersion": "mock-v1.0"
+  },
+  "deployments": {
+    "ImageRegistry": {
+      "gasUsed": 1093373,
+      "runtimeBytes": 4445
+    },
+    "AccessPayment": {
+      "gasUsed": 1482421,
+      "runtimeBytes": 6252
+    },
+    "CacheAuditRegistry": {
+      "gasUsed": 1216882,
+      "runtimeBytes": 4790
+    }
+  },
+  "totalDeploymentGas": 3792676,
+  "functions": [
+    {
+      "contract": "ImageRegistry",
+      "fn": "registerImage",
+      "scenario": "1st image (cold)",
+      "gasUsed": 145538
+    },
+    {
+      "contract": "ImageRegistry",
+      "fn": "registerImage",
+      "scenario": "2nd image (warm)",
+      "gasUsed": 145526
+    },
+    {
+      "contract": "ImageRegistry",
+      "fn": "suspendImage",
+      "scenario": "Active -> Suspended",
+      "gasUsed": 31587
+    },
+    {
+      "contract": "ImageRegistry",
+      "fn": "activateImage",
+      "scenario": "Suspended -> Active",
+      "gasUsed": 31566
+    },
+    {
+      "contract": "ImageRegistry",
+      "fn": "pause",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 46998
+    },
+    {
+      "contract": "ImageRegistry",
+      "fn": "unpause",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 25100
+    },
+    {
+      "contract": "ImageRegistry",
+      "fn": "grantRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 51521
+    },
+    {
+      "contract": "ImageRegistry",
+      "fn": "revokeRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 29512
+    },
+    {
+      "contract": "ImageRegistry",
+      "fn": "renounceRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 24954
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "setSale",
+      "scenario": "1st enable (0 -> non-zero)",
+      "gasUsed": 58234
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "setSale",
+      "scenario": "update price (warm)",
+      "gasUsed": 41134
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "setSale",
+      "scenario": "disable (reset to 0)",
+      "gasUsed": 36224
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "grantAccess",
+      "scenario": "free grant",
+      "gasUsed": 58306
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "revokeAccess",
+      "scenario": "revoke granted",
+      "gasUsed": 31054
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "buyAccess",
+      "scenario": "1st purchase (owner balance 0 -> >0)",
+      "gasUsed": 85783
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "buyAccess",
+      "scenario": "2nd purchase (owner balance >0 -> >0)",
+      "gasUsed": 68683
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "withdraw",
+      "scenario": "partial (balance >0 -> >0)",
+      "gasUsed": 39852
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "withdraw",
+      "scenario": "full (balance >0 -> 0)",
+      "gasUsed": 35052
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "pause",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 46998
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "unpause",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 25100
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "grantRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 51550
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "revokeRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 29519
+    },
+    {
+      "contract": "AccessPayment",
+      "fn": "renounceRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 24983
+    },
+    {
+      "contract": "CacheAuditRegistry",
+      "fn": "publishAudit",
+      "scenario": "1st audit + new modelVersion",
+      "gasUsed": 308590
+    },
+    {
+      "contract": "CacheAuditRegistry",
+      "fn": "publishAudit",
+      "scenario": "2nd audit + existing modelVersion",
+      "gasUsed": 287240
+    },
+    {
+      "contract": "CacheAuditRegistry",
+      "fn": "replaceOracle",
+      "scenario": "DEFAULT_ADMIN_ROLE",
+      "gasUsed": 58644
+    },
+    {
+      "contract": "CacheAuditRegistry",
+      "fn": "pause",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 47086
+    },
+    {
+      "contract": "CacheAuditRegistry",
+      "fn": "unpause",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 25166
+    },
+    {
+      "contract": "CacheAuditRegistry",
+      "fn": "grantRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 51570
+    },
+    {
+      "contract": "CacheAuditRegistry",
+      "fn": "revokeRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 29650
+    },
+    {
+      "contract": "CacheAuditRegistry",
+      "fn": "renounceRole",
+      "scenario": "PAUSER_ROLE",
+      "gasUsed": 25136
+    }
+  ],
+  "mainScenario": {
+    "steps": [
+      {
+        "step": 1,
+        "contract": "ImageRegistry",
+        "fn": "registerImage",
+        "gasUsed": 145538
+      },
+      {
+        "step": 2,
+        "contract": "AccessPayment",
+        "fn": "setSale",
+        "gasUsed": 58234
+      },
+      {
+        "step": 3,
+        "contract": "AccessPayment",
+        "fn": "buyAccess",
+        "gasUsed": 85783
+      },
+      {
+        "step": 4,
+        "contract": "CacheAuditRegistry",
+        "fn": "publishAudit",
+        "gasUsed": 308590
+      },
+      {
+        "step": 5,
+        "contract": "AccessPayment",
+        "fn": "withdraw",
+        "gasUsed": 35052
+      },
+      {
+        "step": 6,
+        "contract": "AccessPayment",
+        "fn": "revokeAccess",
+        "gasUsed": 31054
+      }
+    ],
+    "totalGasUsed": 664251
+  }
+}

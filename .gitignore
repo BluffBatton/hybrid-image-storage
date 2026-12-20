@@ -2,7 +2,10 @@
 .env
 .env.*
 !.env.example
+image_*.key
 runtime/
+materials/
+/evidence/norton-metamask/
 
 # Python
 .venv/
@@ -20,12 +23,16 @@ frontend/dist/
 contracts/artifacts/
 contracts/cache/
 contracts/coverage/
+contracts/gas-stats.json
+contracts/out/
+contracts/foundry-cache/
 
 # Future model artifacts and independent data experiments
 ml/artifacts/
 data_local/
 
 # Editors and operating systems
+.vscode/settings.json
 .idea/
 .DS_Store
 Thumbs.db
