@@ -1,0 +1,16 @@
+Compiling 1 files with Solc 0.8.38
+Solc 0.8.38 finished in 402.53ms
+Compiler run successful!
+
+Ran 8 tests for foundry-test/Fuzz.t.sol:FuzzTest
+[PASS] testFuzz_AccessPayment_BuyWithdrawAndOwnerIsolation(uint128,uint128,uint128,uint32) (runs: 1000, μ: 814597, ~: 817946)
+[PASS] testFuzz_AccessPayment_GrantRevokeAndRepurchase(address,uint128) (runs: 1000, μ: 479385, ~: 479507)
+[PASS] testFuzz_AccessPayment_NegativePaymentsDeadlinesAndUpperBounds(uint128,uint128,uint64) (runs: 1000, μ: 408929, ~: 409061)
+[PASS] testFuzz_CacheAuditRegistry_PublishValid(uint256,bytes32,bytes32,bytes32,uint64,uint32,uint32,bool,uint16) (runs: 1000, μ: 370260, ~: 302664)
+[PASS] testFuzz_CacheAuditRegistry_RejectsInvalidDuplicateAndUnauthorized(address,bytes32,uint64,uint16) (runs: 1000, μ: 445212, ~: 443735)
+[PASS] testFuzz_CacheAuditRegistry_ZeroAndUint32MaxBoundaries(uint256,bytes32,bytes32,bytes32) (runs: 1000, μ: 574104, ~: 574368)
+[PASS] testFuzz_ImageRegistry_RegisterMetadataAndTransitions(address,uint8,bytes32,bytes32,uint8) (runs: 1000, μ: 431647, ~: 427032)
+[PASS] testFuzz_ImageRegistry_RejectsInvalidDataUnauthorizedAndInvalidTransitions(address,address,uint16,uint256) (runs: 1000, μ: 373524, ~: 371540)
+Suite result: ok. 8 passed; 0 failed; 0 skipped; finished in 274.84ms (2.08s CPU time)
+
+Ran 1 test suite in 275.88ms (274.84ms CPU time): 8 tests passed, 0 failed, 0 skipped (8 total tests)

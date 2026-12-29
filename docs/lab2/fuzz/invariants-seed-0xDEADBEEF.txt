@@ -1,0 +1,44 @@
+No files changed, compilation skipped
+
+Ran 1 test for foundry-test/Invariants.t.sol:SystemInvariantsTest
+[PASS]
+SystemInvariantsTest invariants:
+[PASS] invariant_INV01_AccessPaymentSolvency
+[PASS] invariant_INV02_FailClosedAccessAndRevocationPersistence
+[PASS] invariant_INV03_SingleActiveOracle
+[PASS] invariant_INV04_AuditImmutabilityAndUniqueness
+ SystemInvariantsTest invariants (runs: 256, calls: 16384, reverts: 0)
+
+╭---------------+--------------------------------+-------+---------+----------╮
+| Contract      | Selector                       | Calls | Reverts | Discards |
++=============================================================================+
+| SystemHandler | action_activateImage           | 1236  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_attemptOracleRoleBypass | 1260  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_buyAccess               | 1252  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_forceEth                | 1277  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_grantAccess             | 1307  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_publishAudit            | 1244  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_registerImage           | 1300  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_replaceOracle           | 1281  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_revokeAccess            | 1260  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_setSale                 | 1246  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_suspendImage            | 1285  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_togglePause             | 1228  | 0       | 0        |
+|---------------+--------------------------------+-------+---------+----------|
+| SystemHandler | action_withdraw                | 1208  | 0       | 0        |
+╰---------------+--------------------------------+-------+---------+----------╯
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 14.13s (14.12s CPU time)
+
+Ran 1 test suite in 14.13s (14.13s CPU time): 1 tests passed, 0 failed, 0 skipped (1 total tests)

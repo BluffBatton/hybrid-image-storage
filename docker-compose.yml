@@ -1,0 +1,170 @@
+name: hybrid-lab3
+
+x-api-build: &api-build
+  context: .
+  dockerfile: docker/api.Dockerfile
+  additional_contexts:
+    lab3_contracts: service:hardhat
+
+x-api-env: &api-env
+  DATABASE_URL: postgresql://image_app:${LAB3_POSTGRES_PASSWORD:?Run the Lab 3 setup script}@postgres:5432/image_storage
+  API_AUTH_SECRET: ${LAB3_API_AUTH_SECRET:?Run the Lab 3 setup script}
+  API_NETWORK: localhost
+  API_HOST: 0.0.0.0
+  API_PORT: "8000"
+  API_WORKERS: "1"
+  LAB3_DEMO_SEED: ${LAB3_DEMO_SEED:-1}
+  API_CORS_ORIGINS: http://127.0.0.1:${LAB3_WEB_PORT:-5190},http://localhost:${LAB3_WEB_PORT:-5190}
+  OPERATOR_ADDRESSES: ${OPERATOR_ADDRESSES:-}
+  ETHEREUM_RPC_URL: http://hardhat:8545
+  IPFS_API_URL: http://ipfs:5001/api/v0
+  DEPLOYMENT_MANIFEST_PATH: /deployment/local-deployment.json
+  COLD_STORAGE_DIR: /storage/cold
+  FILE_KEYS_DIR: /storage/keys
+  ORACLE_ARTIFACTS_DIR: /storage/oracle
+  ML_ARTIFACTS_DIR: /app/ml/artifacts
+  ML_TRUSTED_MANIFEST_PATH: /app/ml/trusted_artifacts.json
+  TZ: UTC
+
+x-api-storage: &api-storage
+  - deployment:/deployment:ro
+  - oracle-key:/oracle-key:ro
+  - storage:/storage
+  - type: bind
+    source: ${LAB3_ML_ARTIFACTS:-./ml/artifacts}
+    target: /app/ml/artifacts
+    read_only: true
+    bind:
+      create_host_path: false
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: image_app
+      POSTGRES_PASSWORD: ${LAB3_POSTGRES_PASSWORD:?Run the Lab 3 setup script}
+      POSTGRES_DB: image_storage
+      POSTGRES_TEST_USER: image_app_test
+      POSTGRES_TEST_PASSWORD: ${LAB3_POSTGRES_TEST_PASSWORD:?Run the Lab 3 setup script}
+      POSTGRES_TEST_DB: image_storage_test
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./docker/postgres/init-test-db.sh:/docker-entrypoint-initdb.d/01-init-test-db.sh:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, "127.0.0.1", -U, image_app, -d, image_storage]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 5s
+
+  ipfs:
+    image: ipfs/kubo:v0.43.1
+    restart: unless-stopped
+    command: ["daemon", "--offline"]
+    volumes:
+      - ipfs:/data/ipfs
+    healthcheck:
+      test: [CMD, ipfs, id]
+      interval: 4s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  hardhat:
+    image: ${COMPOSE_PROJECT_NAME:-hybrid-lab3}-contracts
+    build:
+      context: .
+      dockerfile: docker/contracts.Dockerfile
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LAB3_RPC_PORT:-8560}:8545"
+    volumes:
+      - deployment:/deployment
+    healthcheck:
+      test: [CMD, node, lab3-chain.mjs, health]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  deploy:
+    image: ${COMPOSE_PROJECT_NAME:-hybrid-lab3}-contracts
+    pull_policy: never
+    command: [node, lab3-chain.mjs, deploy]
+    depends_on:
+      hardhat:
+        condition: service_healthy
+    volumes:
+      - deployment:/deployment
+      - oracle-key:/oracle-key
+
+  api:
+    image: ${COMPOSE_PROJECT_NAME:-hybrid-lab3}-api
+    build: *api-build
+    restart: "on-failure:3"
+    init: true
+    depends_on:
+      deploy:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      ipfs:
+        condition: service_healthy
+    environment: *api-env
+    volumes: *api-storage
+    ports:
+      - "127.0.0.1:${LAB3_API_PORT:-8120}:8000"
+    healthcheck:
+      test: [CMD, python, -m, scripts.bootstrap_lab3, health]
+      interval: 5s
+      timeout: 8s
+      retries: 16
+      start_period: 10s
+
+  seed:
+    image: ${COMPOSE_PROJECT_NAME:-hybrid-lab3}-api
+    pull_policy: never
+    command: [python, -m, scripts.bootstrap_lab3, seed]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      <<: *api-env
+      LAB3_API_URL: http://api:8000
+    volumes: *api-storage
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+      additional_contexts:
+        lab3_contracts: service:hardhat
+      args:
+        VITE_API_BASE_URL: http://127.0.0.1:${LAB3_API_PORT:-8120}
+        VITE_LOCAL_RPC_URL: http://127.0.0.1:${LAB3_RPC_PORT:-8560}
+    restart: unless-stopped
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${LAB3_WEB_PORT:-5190}:8080"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+networks:
+  default:
+    driver: bridge
+
+volumes:
+  postgres:
+  ipfs:
+  deployment:
+  oracle-key:
+  storage:

@@ -1,0 +1,19 @@
+# Verified Python dependencies for Lab 3 (ML pipeline, SHAP OPT-4, FastAPI, PostgreSQL, Oracle)
+# Reuses pinned Lab 2 blockchain/IPFS/crypto/test dependencies without duplication.
+-r requirements-lab2.txt
+
+# ML, data processing, visualization, persistence, and model-agnostic/tree/linear SHAP (OPT-4)
+numpy==2.5.4
+pandas==3.1.0
+scikit-learn==1.9.1
+lightgbm==4.7.0
+matplotlib==3.11.2
+joblib==1.6.0
+shap==0.54.1
+
+# FastAPI backend, ASGI server, PostgreSQL driver, multipart uploads, and image validation
+fastapi==0.162.0
+uvicorn==0.54.0
+psycopg[binary]==3.3.6
+python-multipart==0.0.33
+Pillow==13.0.0

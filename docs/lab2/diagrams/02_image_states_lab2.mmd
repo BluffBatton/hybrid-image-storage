@@ -1,0 +1,47 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> Unregistered : початковий стан у _images[imageId]
+
+    state "Unregistered (0)" as Unregistered {
+        note right of Unregistered
+            Запис відсутній у ImageRegistry.
+            exists() == false, isImageActive() == false.
+            getImage / ownerOf / getImageStatus → revert ImageNotFound.
+        end note
+    }
+
+    state "Active (1)" as Active {
+        note right of Active
+            Повноцінний активний стан (isImageActive == !paused()).
+            Дозволено: setSale, grantAccess, buyAccess, revokeAccess.
+            hasAccess() == true для owner і дозволених за !paused().
+        end note
+    }
+
+    state "Suspended (2)" as Suspended {
+        note right of Suspended
+            Тимчасово призупинено власником (isImageActive == false).
+            Заблоковано: setSale, grantAccess, buyAccess (ImageNotActive),
+            hasAccess() == false навіть для owner (fail-closed).
+            Дозволено: revokeAccess, withdraw, читання метаданих.
+        end note
+    }
+
+    Unregistered --> Active : registerImage(cid, originalHash)\n[роль: будь-який користувач → owner;\n!paused(), 1..128 B CID, hash != 0]\n/ emit ImageRegistered
+
+    Active --> Suspended : suspendImage(imageId)\n[роль: owner; !paused()]\n/ emit ImageStatusChanged(Active → Suspended)
+
+    Suspended --> Active : activateImage(imageId)\n[роль: owner; !paused()]\n/ emit ImageStatusChanged(Suspended → Active)
+
+    Active --> Active : activateImage() → revert InvalidImageTransition
+    Suspended --> Suspended : suspendImage() → revert InvalidImageTransition
+    Unregistered --> Unregistered : suspendImage() / activateImage() → revert ImageNotFound
+
+    note left of Suspended
+        Глобальна аварійна пауза (OpenZeppelin Pausable, PAUSER_ROLE)
+        НЕ є окремим станом ImageStatus: pause() не змінює record.status,
+        блокує registerImage/suspendImage/activateImage (EnforcedPause),
+        переводить isImageActive() та hasAccess() у false (fail-closed);
+        revokeAccess() і читання метаданих залишаються доступними.
+    end note
